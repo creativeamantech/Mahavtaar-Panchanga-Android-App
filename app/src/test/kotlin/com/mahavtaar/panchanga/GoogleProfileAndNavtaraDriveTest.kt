@@ -7,6 +7,7 @@ import com.mahavtaar.panchanga.astronomy.NavtaraEngine
 import com.mahavtaar.panchanga.data.backup.DriveHttpExecutor
 import com.mahavtaar.panchanga.data.backup.GoogleDriveBackupManager
 import com.mahavtaar.panchanga.data.backup.GoogleDriveRestClient
+import com.mahavtaar.panchanga.data.session.PanchangaSessionHolder
 import com.mahavtaar.panchanga.domain.model.AlertAudioSettings
 import com.mahavtaar.panchanga.domain.model.AppLanguage
 import com.mahavtaar.panchanga.domain.model.CityLocation
@@ -474,7 +475,8 @@ class GoogleProfileAndNavtaraDriveTest {
             astrologyRepository = harness.astrologyRepo,
             preferencesRepository = harness.prefsRepo,
             googleDriveBackupManager = harness.backupManager,
-            cloudAccountRepository = harness.cloudRepo
+            cloudAccountRepository = harness.cloudRepo,
+            sessionHolder = PanchangaSessionHolder()
         )
 
         val customDate = LocalDate.of(2026, 11, 20)

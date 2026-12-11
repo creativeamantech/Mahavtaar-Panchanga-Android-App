@@ -56,6 +56,14 @@ object RunningNowNotificationBuilder {
             addAll(todaySnapshot.tithi)
         }
         val activeTithi = resolveActiveSegment(candidateTithis, nowMs) ?: todaySnapshot.tithi.firstOrNull()
+        val resolvedTithiEndMs = activeTithi?.endTimeMs
+            ?: activeTithi?.let { cur ->
+                if (nowMs < todaySnapshot.sunriseMs) {
+                    todaySnapshot.tithi.firstOrNull { it.number == cur.number && it.endTimeMs != null }?.endTimeMs
+                } else {
+                    null
+                }
+            }
 
         val horaName = if (activeHora != null) {
             val ruler = if (isHindi) horaRulerHi(activeHora.ruler) else activeHora.ruler
@@ -92,8 +100,8 @@ object RunningNowNotificationBuilder {
 
         val tithiStartStr = activeTithi?.startTimeMs?.let(::fmt)
             ?: if (isHindi) "${fmt(horaBaseSnap.sunriseMs)} से पहले" else "Before ${fmt(horaBaseSnap.sunriseMs)}"
-        val tithiEndStr = activeTithi?.endTimeMs?.let(::fmt)
-            ?: if (isHindi) "${fmt(todaySnapshot.nextSunriseMs)} के बाद" else "After ${fmt(todaySnapshot.nextSunriseMs)}"
+        val tithiEndStr = resolvedTithiEndMs?.let(::fmt)
+            ?: if (isHindi) "${fmt(horaBaseSnap.nextSunriseMs)} के बाद" else "After ${fmt(horaBaseSnap.nextSunriseMs)}"
 
         val title = if (isHindi) {
             "अभी चल रहा है · ${activeHora?.let { horaRulerHi(it.ruler) } ?: "सक्रिय"} होरा · $tattvaName"

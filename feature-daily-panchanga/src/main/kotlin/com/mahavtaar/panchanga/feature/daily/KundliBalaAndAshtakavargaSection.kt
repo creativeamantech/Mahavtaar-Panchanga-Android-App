@@ -155,12 +155,20 @@ internal fun KundliShadbalaSection(report: KundliReport) {
                 }
             }
         }
+
+        BphsStrengthExtrasCards(report)
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun KundliAshtakavargaSection(report: KundliReport) {
+internal fun KundliAshtakavargaSection(
+    report: KundliReport,
+    monthlyKakshyaCalendar: List<com.mahavtaar.panchanga.domain.model.MonthlyKakshyaDay> = emptyList(),
+    kakshyaCalendarYear: Int = java.time.LocalDate.now().year,
+    kakshyaCalendarMonth: Int = java.time.LocalDate.now().monthValue,
+    onStepKakshyaCalendarMonth: (Int) -> Unit = {}
+) {
     val lang = LocalAppLanguage.current
     val ext = LocalExtendedStrings.current
     val vedic = LocalVedicColors.current
@@ -282,5 +290,16 @@ internal fun KundliAshtakavargaSection(report: KundliReport) {
                 }
             }
         }
+
+        AshtakavargaExtendedPindaCard(report)
+        BphsPrastaraAndPindaCard(report)
+        BphsShodhanaAndKakshyaCalendarCard(
+            report = report,
+            monthlyCalendar = monthlyKakshyaCalendar,
+            calendarYear = kakshyaCalendarYear,
+            calendarMonth = kakshyaCalendarMonth,
+            onStepCalendarMonth = onStepKakshyaCalendarMonth,
+            lang = lang
+        )
     }
 }

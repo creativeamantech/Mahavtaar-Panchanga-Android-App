@@ -18,16 +18,22 @@ class PanchangaSessionHolder @Inject constructor() {
     private val _selectedDate = MutableStateFlow(LocalDate.now())
     val selectedDate: StateFlow<LocalDate> = _selectedDate.asStateFlow()
 
+    private val _isPinnedToToday = MutableStateFlow(true)
+    val isPinnedToToday: StateFlow<Boolean> = _isPinnedToToday.asStateFlow()
+
     fun selectDate(date: LocalDate) {
+        _isPinnedToToday.value = false
         _selectedDate.value = date
     }
 
     fun selectToday(timeZoneId: String) {
         val zone = TimeFormatters.safeZoneId(timeZoneId)
+        _isPinnedToToday.value = true
         _selectedDate.value = Instant.now().atZone(zone).toLocalDate()
     }
 
     fun shiftDays(deltaDays: Long) {
+        _isPinnedToToday.value = false
         _selectedDate.value = _selectedDate.value.plusDays(deltaDays)
     }
 }

@@ -73,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mahavtaar.panchanga.domain.model.AccessPolicy
 import com.mahavtaar.panchanga.domain.model.AccessStatus
 import com.mahavtaar.panchanga.domain.model.AppFeatureKey
 import com.mahavtaar.panchanga.domain.model.AppLanguage
@@ -312,6 +313,7 @@ fun AdminPanelScreen(
                                     item = user,
                                     onConfigure = { viewModel.openUserEditor(user, preselectActive = true) },
                                     onQuickEventsOnly = { viewModel.quickAuthorizeEventsOnly(user) },
+                                    onQuickSwaraHoraNavtaraPure = { viewModel.quickAuthorizeSwaraHoraNavtaraPure(user) },
                                     onToggleSuspend = { viewModel.quickSetUserStatus(user, AccessStatus.SUSPENDED) },
                                     onForceLogout = { viewModel.requestForceLogoutConfirmation(user) }
                                 )
@@ -344,6 +346,9 @@ fun AdminPanelScreen(
                                 onQuickEventsOnly = if (user.policy.status == AccessStatus.PENDING) {
                                     { viewModel.quickAuthorizeEventsOnly(user) }
                                 } else null,
+                                onQuickSwaraHoraNavtaraPure = if (user.policy.status == AccessStatus.PENDING) {
+                                    { viewModel.quickAuthorizeSwaraHoraNavtaraPure(user) }
+                                } else null,
                                 onToggleSuspend = if (!user.policy.email.equals(ROOT_ADMIN_EMAIL, ignoreCase = true)) {
                                     {
                                         val nextStatus = if (isSuspended) AccessStatus.ACTIVE else AccessStatus.SUSPENDED
@@ -365,6 +370,7 @@ fun AdminPanelScreen(
                                 onTogglePage = viewModel::toggleInvitePage,
                                 onToggleFeature = viewModel::toggleInviteFeature,
                                 onPresetEventsOnly = viewModel::applyInviteEventsOnly,
+                                onPresetSwaraHoraNavtaraPure = viewModel::applyInviteSwaraHoraNavtaraPure,
                                 onPresetTattvaTimeOnly = viewModel::applyInviteTattvaTimeOnly,
                                 onSetAllTattvaFeatures = viewModel::setInviteAllTattvaFeatures,
                                 onSetSwaraTier = viewModel::setInviteSwaraTier,
@@ -424,6 +430,7 @@ fun AdminPanelScreen(
             onTogglePage = viewModel::toggleDraftPage,
             onToggleFeature = viewModel::toggleDraftFeature,
             onPresetEventsOnly = viewModel::applyDraftEventsOnlyBaseline,
+            onPresetSwaraHoraNavtaraPure = viewModel::applyDraftSwaraHoraNavtaraPure,
             onPresetTattvaTimeOnly = viewModel::applyDraftTattvaTimeOnly,
             onSetAllTattvaFeatures = viewModel::setDraftAllTattvaFeatures,
             onSetSwaraTier = viewModel::setDraftSwaraTier,
@@ -441,6 +448,7 @@ private fun ManagedUserAccessCard(
     item: ManagedUserAccess,
     onConfigure: () -> Unit,
     onQuickEventsOnly: (() -> Unit)?,
+    onQuickSwaraHoraNavtaraPure: (() -> Unit)? = null,
     onToggleSuspend: (() -> Unit)?,
     onForceLogout: () -> Unit
 ) {
@@ -624,6 +632,26 @@ private fun ManagedUserAccessCard(
                 }
             }
         }
+        if (onQuickSwaraHoraNavtaraPure != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onQuickSwaraHoraNavtaraPure,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 46.dp)
+                    .testTag("admin_quick_swara_hora_navtara_btn_${policy.userId}")
+            ) {
+                Text(
+                    text = if (lang == AppLanguage.HINDI) {
+                        "स्वर + होरा + नवतारा (केवल शुद्ध डेटा)"
+                    } else {
+                        "Swara + Hora + Navtara (Pure Only)"
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
@@ -637,6 +665,7 @@ private fun UserPermissionEditorSheet(
     onTogglePage: (AppPageKey) -> Unit,
     onToggleFeature: (AppFeatureKey) -> Unit,
     onPresetEventsOnly: () -> Unit,
+    onPresetSwaraHoraNavtaraPure: () -> Unit,
     onPresetTattvaTimeOnly: () -> Unit,
     onSetAllTattvaFeatures: (Boolean) -> Unit,
     onSetSwaraTier: (SwaraTier) -> Unit,
@@ -691,6 +720,7 @@ private fun UserPermissionEditorSheet(
             onTogglePage = onTogglePage,
             onToggleFeature = onToggleFeature,
             onPresetEventsOnly = onPresetEventsOnly,
+            onPresetSwaraHoraNavtaraPure = onPresetSwaraHoraNavtaraPure,
             onPresetTattvaTimeOnly = onPresetTattvaTimeOnly,
             onSetAllTattvaFeatures = onSetAllTattvaFeatures,
             onSetSwaraTier = onSetSwaraTier,
@@ -710,6 +740,7 @@ private fun PreAuthorizeEmailFormCard(
     onTogglePage: (AppPageKey) -> Unit,
     onToggleFeature: (AppFeatureKey) -> Unit,
     onPresetEventsOnly: () -> Unit,
+    onPresetSwaraHoraNavtaraPure: () -> Unit,
     onPresetTattvaTimeOnly: () -> Unit,
     onSetAllTattvaFeatures: (Boolean) -> Unit,
     onSetSwaraTier: (SwaraTier) -> Unit,
@@ -751,6 +782,7 @@ private fun PreAuthorizeEmailFormCard(
             onTogglePage = onTogglePage,
             onToggleFeature = onToggleFeature,
             onPresetEventsOnly = onPresetEventsOnly,
+            onPresetSwaraHoraNavtaraPure = onPresetSwaraHoraNavtaraPure,
             onPresetTattvaTimeOnly = onPresetTattvaTimeOnly,
             onSetAllTattvaFeatures = onSetAllTattvaFeatures,
             onSetSwaraTier = onSetSwaraTier,
@@ -788,6 +820,7 @@ private fun PermissionMatrixFormContent(
     onTogglePage: (AppPageKey) -> Unit,
     onToggleFeature: (AppFeatureKey) -> Unit,
     onPresetEventsOnly: () -> Unit,
+    onPresetSwaraHoraNavtaraPure: () -> Unit,
     onPresetTattvaTimeOnly: () -> Unit,
     onSetAllTattvaFeatures: (Boolean) -> Unit,
     onSetSwaraTier: (SwaraTier) -> Unit,
@@ -849,6 +882,65 @@ private fun PermissionMatrixFormContent(
     }
 
     Spacer(modifier = Modifier.height(10.dp))
+
+    val isPureSwaraHoraNavtaraSelected = AccessPolicy.isPureSwaraHoraNavtaraPreset(allowedPages, allowedFeatures)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isPureSwaraHoraNavtaraSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        },
+        border = BorderStroke(
+            width = if (isPureSwaraHoraNavtaraSelected) 1.5.dp else 1.dp,
+            color = if (isPureSwaraHoraNavtaraSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onPresetSwaraHoraNavtaraPure)
+            .testTag("admin_preset_swara_hora_navtara_pure")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (lang == AppLanguage.HINDI) {
+                        "कैटेगरी: स्वर + होरा + नवतारा (केवल शुद्ध डेटा)"
+                    } else {
+                        "Category: Swara + Hora + Navtara (Pure Only)"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (isPureSwaraHoraNavtaraSelected) {
+                    StatusPill(
+                        label = if (lang == AppLanguage.HINDI) "सक्रिय" else "Selected",
+                        textColor = MaterialTheme.colorScheme.onPrimary,
+                        containerColor = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            Text(
+                text = if (lang == AppLanguage.HINDI) {
+                    "शून्य ज्ञान/विवरण मोड: केवल होरा + नाड़ी + तत्त्व, स्वर नाड़ी (सूर्योदय, सूर्यास्त, तिथि, नक्षत्र), तथा नवतारा (जन्म नक्षत्र चयन + नक्षत्र समाप्ति फीडबैक)।"
+                } else {
+                    "Zero knowledge/details mode: only Hora + Nadi + Tattva, Swara Nadi (Sunrise, Sunset, Tithi, Nakshatra), and Navtara (Janma Nakshatra setup + end-of-Nakshatra feedback)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
 
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),

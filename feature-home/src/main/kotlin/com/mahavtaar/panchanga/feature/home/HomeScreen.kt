@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mahavtaar.panchanga.core.TimeFormatters
 import com.mahavtaar.panchanga.domain.model.AngaSegment
 import com.mahavtaar.panchanga.domain.model.AppFeatureKey
+import com.mahavtaar.panchanga.domain.model.AppLanguage
 import com.mahavtaar.panchanga.domain.model.AppPageKey
 import com.mahavtaar.panchanga.domain.model.TimingInterval
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
@@ -53,11 +54,13 @@ import com.mahavtaar.panchanga.ui.components.DateLocationHeaderBar
 import com.mahavtaar.panchanga.ui.components.ErrorStateCard
 import com.mahavtaar.panchanga.ui.components.LoadingStateBox
 import com.mahavtaar.panchanga.ui.components.MahavtaarBrandLogo
+import com.mahavtaar.panchanga.ui.components.SacredSearchBarPill
 import com.mahavtaar.panchanga.ui.components.SectionHeader
 import com.mahavtaar.panchanga.ui.components.StickyBackToTodayPill
 import com.mahavtaar.panchanga.ui.components.TimedDndQuickSheet
 import com.mahavtaar.panchanga.ui.components.TimingWindowInspectorSheet
 import com.mahavtaar.panchanga.ui.components.VedicGlossaryBottomSheet
+import com.mahavtaar.panchanga.ui.localization.LocalAppLanguage
 import com.mahavtaar.panchanga.ui.localization.LocalExtendedStrings
 import com.mahavtaar.panchanga.ui.localization.LocalStrings
 import com.mahavtaar.panchanga.ui.theme.LocalVedicColors
@@ -80,9 +83,14 @@ fun HomeScreen(
     onOpenDailyPanchanga: () -> Unit,
     onOpenHora: () -> Unit,
     onOpenSwaraYoga: () -> Unit,
+    onOpenSwaraCsvTable: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
+    onOpenExplore: () -> Unit = {},
+    onOpenGlobalSearch: () -> Unit = {},
     onOpenPlanetaryPositions: () -> Unit,
     onOpenLocations: () -> Unit,
     onOpenTodaySchedule: () -> Unit = {},
+    onOpenAgnihotra: () -> Unit = {},
     onOpenKundli: () -> Unit = {},
     onOpenGunaMilan: () -> Unit = {},
     onOpenNavagrahaMantras: () -> Unit = {},
@@ -96,6 +104,8 @@ fun HomeScreen(
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val lang = LocalAppLanguage.current
+    val isHi = lang == AppLanguage.HINDI
     val strings = LocalStrings.current
     val ext = LocalExtendedStrings.current
     val policy = LocalAccessPolicy.current
@@ -252,6 +262,18 @@ fun HomeScreen(
                 )
             }
 
+            item(key = "home_global_search") {
+                SacredSearchBarPill(
+                    placeholder = if (isHi) {
+                        "टूल, राहु काल, स्वर CSV, अलर्ट या सेटिंग खोजें…"
+                    } else {
+                        "Search tools, Rahu Kala, Swara CSV, alerts…"
+                    },
+                    onClick = onOpenGlobalSearch,
+                    testTag = "home_global_search_pill"
+                )
+            }
+
             when (val content = state.content) {
                 is HomeContentState.Loading -> {
                     item(key = "loading") { LoadingStateBox() }
@@ -303,6 +325,10 @@ fun HomeScreen(
                             pinnedModuleKeys = state.preferences.pinnedHomeModules,
                             onUpdatePinnedModules = viewModel::setPinnedHomeModules,
                             onOpenTodaySchedule = onOpenTodaySchedule,
+                            onOpenAgnihotra = onOpenAgnihotra,
+                            onOpenCalendar = onOpenCalendar,
+                            onOpenSwaraCsvTable = onOpenSwaraCsvTable,
+                            onOpenExplore = onOpenExplore,
                             onOpenKundli = onOpenKundli,
                             onOpenGunaMilan = onOpenGunaMilan,
                             onOpenNavtara = onOpenNavtara,
@@ -330,17 +356,15 @@ fun HomeScreen(
                         )
                     }
 
-                    item(key = "live_hora_swara") {
-                        LiveHoraAndSwaraRow(
-                            dailyHoras = content.dailyHoras,
-                            liveSwara = content.liveSwara,
-                            nowMs = state.nowMs,
-                            onOpenHora = onOpenHora,
-                            onOpenSwaraYoga = onOpenSwaraYoga
-                        )
+                    val activeOrUpcomingTransits = snap.upcomingTransits.filter {
+                        val endMs = it.gocharSwaraWindow?.endTimeMs ?: (it.timestampMs + 3_600_000L)
+                        endMs >= state.nowMs
                     }
-
-                    val nextMajor = snap.upcomingTransits.firstOrNull { it.type == "rasi" } ?: snap.upcomingTransits.firstOrNull()
+                    val nextMajor = activeOrUpcomingTransits.firstOrNull {
+                        it.type == "rasi" && state.nowMs in (it.gocharSwaraWindow?.startTimeMs ?: it.timestampMs)..(it.gocharSwaraWindow?.endTimeMs ?: (it.timestampMs + 3_600_000L))
+                    } ?: activeOrUpcomingTransits.firstOrNull { it.type == "rasi" }
+                        ?: activeOrUpcomingTransits.firstOrNull()
+                        ?: snap.upcomingTransits.firstOrNull()
                     if (nextMajor != null) {
                         item(key = "next_ingress_spotlight") {
                             NextMajorIngressSpotlightCard(
@@ -380,11 +404,16 @@ fun HomeScreen(
                                 }
                             )
                         }
+                        val homeTransits = (activeOrUpcomingTransits.ifEmpty { snap.upcomingTransits }).take(4)
                         items(
-                            items = snap.upcomingTransits.take(4),
+                            items = homeTransits,
                             key = { it.id }
                         ) { transit ->
-                            UpcomingTransitRowCard(transit = transit, timezone = snap.timezone)
+                            UpcomingTransitRowCard(
+                                transit = transit,
+                                nowMs = state.nowMs,
+                                timezone = snap.timezone
+                            )
                         }
                     }
 

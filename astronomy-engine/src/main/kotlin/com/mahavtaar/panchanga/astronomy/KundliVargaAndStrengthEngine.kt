@@ -533,25 +533,50 @@ object KundliVargaAndStrengthEngine {
         }
     }
 
-    /** Jaimini 7 Chara Karakas (AK..DK) sorted descending by degree in sign + Arudha Lagna. */
+    /** Jaimini 7 or 8 Chara Karakas (AK..DK, with optional Rahu PiK) sorted descending by degree in sign + Arudha Lagna. */
     fun computeJaimini(
         planets: List<KundliPlanetEntry>,
-        lagnaSignIndex: Int
+        lagnaSignIndex: Int,
+        useEightKarakas: Boolean = false
     ): Pair<List<JaiminiKarakaEntry>, Int> {
-        val seven = planets.filter { it.id !in setOf("rahu", "ketu") }
-            .sortedByDescending { it.degreeInSign }
+        val candidates = if (useEightKarakas) {
+            planets.filter { it.id != "ketu" }
+                .map { p ->
+                    val effectiveDeg = if (p.id == "rahu") (30.0 - p.degreeInSign).coerceIn(0.0, 30.0) else p.degreeInSign
+                    p to effectiveDeg
+                }
+                .sortedByDescending { it.second }
+        } else {
+            planets.filter { it.id !in setOf("rahu", "ketu") }
+                .map { it to it.degreeInSign }
+                .sortedByDescending { it.second }
+        }
 
-        val labels = listOf(
-            Triple("AK", "Atmakaraka (Soul)", "आत्मकारक (आत्मा)"),
-            Triple("AmK", "Amatyakaraka (Career)", "अमात्यकारक (कर्म)"),
-            Triple("BK", "Bhratrukaraka (Siblings)", "भ्रातृकारक (सहज)"),
-            Triple("MK", "Matrukaraka (Mother)", "मातृकारक (माता)"),
-            Triple("PK", "Putrakaraka (Children)", "पुत्रकारक (संतान)"),
-            Triple("GK", "Gnatikaraka (Challenges)", "ज्ञातिकारक (चुनौती)"),
-            Triple("DK", "Darakaraka (Spouse)", "दारकारक (जीवनसाथी)")
-        )
+        val labels = if (useEightKarakas) {
+            listOf(
+                Triple("AK", "Atmakaraka (Soul)", "आत्मकारक (आत्मा)"),
+                Triple("AmK", "Amatyakaraka (Career)", "अमात्यकारक (कर्म)"),
+                Triple("BK", "Bhratrukaraka (Siblings)", "भ्रातृकारक (सहज)"),
+                Triple("MK", "Matrukaraka (Mother)", "मातृकारक (माता)"),
+                Triple("PiK", "Pitrikaraka (Father)", "पितृकारक (पिता)"),
+                Triple("PK", "Putrakaraka (Children)", "पुत्रकारक (संतान)"),
+                Triple("GK", "Gnatikaraka (Challenges)", "ज्ञातिकारक (चुनौती)"),
+                Triple("DK", "Darakaraka (Spouse)", "दारकारक (जीवनसाथी)")
+            )
+        } else {
+            listOf(
+                Triple("AK", "Atmakaraka (Soul)", "आत्मकारक (आत्मा)"),
+                Triple("AmK", "Amatyakaraka (Career)", "अमात्यकारक (कर्म)"),
+                Triple("BK", "Bhratrukaraka (Siblings)", "भ्रातृकारक (सहज)"),
+                Triple("MK", "Matrukaraka (Mother)", "मातृकारक (माता)"),
+                Triple("PK", "Putrakaraka (Children)", "पुत्रकारक (संतान)"),
+                Triple("GK", "Gnatikaraka (Challenges)", "ज्ञातिकारक (चुनौती)"),
+                Triple("DK", "Darakaraka (Spouse)", "दारकारक (जीवनसाथी)")
+            )
+        }
 
-        val karakas = seven.zip(labels).map { (p, lbl) ->
+        val karakas = candidates.zip(labels).map { (pair, lbl) ->
+            val (p, deg) = pair
             JaiminiKarakaEntry(
                 code = lbl.first,
                 titleEn = lbl.second,
@@ -559,7 +584,7 @@ object KundliVargaAndStrengthEngine {
                 planetId = p.id,
                 planetNameEn = p.nameEn,
                 planetNameHi = p.nameHi,
-                degreeInSign = round(p.degreeInSign * 100.0) / 100.0
+                degreeInSign = round(deg * 100.0) / 100.0
             )
         }
 

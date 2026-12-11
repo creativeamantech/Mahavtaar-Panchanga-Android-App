@@ -856,6 +856,9 @@ class GoogleDriveBackupManager @Inject constructor(
         preferencesRepository.setPinnedHomeModules(p.pinnedHomeModules)
         preferencesRepository.setWidgetGlassStyle(p.widgetGlassStyle)
         preferencesRepository.setWidgetOpacity(p.widgetOpacity)
+        preferencesRepository.setAgnihotraAlertsEnabled(p.agnihotraAlertsEnabled)
+        preferencesRepository.setAgnihotraReminderMinutes(p.agnihotraReminderMinutes)
+        preferencesRepository.setAgnihotraKeepScreenOn(p.agnihotraKeepScreenOn)
         preferencesRepository.updateNotificationSettings(
             notifySunrise = p.notifySunrise,
             notifySunset = p.notifySunset,

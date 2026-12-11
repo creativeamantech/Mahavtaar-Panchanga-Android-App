@@ -45,10 +45,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.mahavtaar.panchanga.data.session.PanchangaSessionHolder
 import com.mahavtaar.panchanga.domain.model.AppLanguage
 import com.mahavtaar.panchanga.domain.model.NavagrahaRemedy
 import com.mahavtaar.panchanga.domain.repository.AstrologyRepository
 import com.mahavtaar.panchanga.domain.repository.UserPreferencesRepository
+import com.mahavtaar.panchanga.ui.components.CompactDateSwitcherBar
 import com.mahavtaar.panchanga.ui.components.LanguageTogglePill
 import com.mahavtaar.panchanga.ui.components.PanchangaCard
 import com.mahavtaar.panchanga.ui.localization.LocalAppLanguage
@@ -59,16 +61,37 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.time.LocalDate
 import javax.inject.Inject
 
 @HiltViewModel
 class NavagrahaMantrasViewModel @Inject constructor(
     astrologyRepository: AstrologyRepository,
-    private val preferencesRepository: UserPreferencesRepository
+    private val preferencesRepository: UserPreferencesRepository,
+    private val sessionHolder: PanchangaSessionHolder
 ) : ViewModel() {
 
     private val _remedies = MutableStateFlow(astrologyRepository.getNavagrahaRemedies())
     val remedies: StateFlow<List<NavagrahaRemedy>> = _remedies.asStateFlow()
+
+    val selectedDate: StateFlow<LocalDate> = sessionHolder.selectedDate
+
+    private val _timezoneId = MutableStateFlow("Asia/Kolkata")
+    val timezoneId: StateFlow<String> = _timezoneId.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            preferencesRepository.preferences.collect { prefs ->
+                _timezoneId.value = prefs.selectedLocation.timezone
+            }
+        }
+    }
+
+    fun onPreviousDay() = sessionHolder.shiftDays(-1)
+    fun onNextDay() = sessionHolder.shiftDays(1)
+    fun onSelectToday() = sessionHolder.selectToday(_timezoneId.value)
+    fun onSelectDate(date: LocalDate) = sessionHolder.selectDate(date)
 
     fun toggleLanguage() {
         viewModelScope.launch {
@@ -78,6 +101,16 @@ class NavagrahaMantrasViewModel @Inject constructor(
     }
 }
 
+private fun weekdayRulerPlanetId(date: LocalDate): String = when (date.dayOfWeek) {
+    DayOfWeek.SUNDAY -> "sun"
+    DayOfWeek.MONDAY -> "moon"
+    DayOfWeek.TUESDAY -> "mars"
+    DayOfWeek.WEDNESDAY -> "mercury"
+    DayOfWeek.THURSDAY -> "jupiter"
+    DayOfWeek.FRIDAY -> "venus"
+    DayOfWeek.SATURDAY -> "saturn"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NavagrahaMantrasScreen(
@@ -85,9 +118,12 @@ fun NavagrahaMantrasScreen(
     viewModel: NavagrahaMantrasViewModel = hiltViewModel()
 ) {
     val remedies by viewModel.remedies.collectAsStateWithLifecycle()
+    val selectedDate by viewModel.selectedDate.collectAsStateWithLifecycle()
+    val timezoneId by viewModel.timezoneId.collectAsStateWithLifecycle()
     val lang = LocalAppLanguage.current
     val strings = LocalStrings.current
-    var selectedId by remember { mutableStateOf(remedies.firstOrNull()?.id ?: "sun") }
+    val dayLordId = remember(selectedDate) { weekdayRulerPlanetId(selectedDate) }
+    var selectedId by remember(dayLordId) { mutableStateOf(dayLordId) }
     val selected = remember(remedies, selectedId) {
         remedies.firstOrNull { it.id == selectedId } ?: remedies.first()
     }
@@ -126,10 +162,28 @@ fun NavagrahaMantrasScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                item(key = "mantras_date_switcher") {
+                    CompactDateSwitcherBar(
+                        selectedDate = selectedDate,
+                        onPreviousDay = viewModel::onPreviousDay,
+                        onNextDay = viewModel::onNextDay,
+                        onSelectToday = viewModel::onSelectToday,
+                        onSelectDate = viewModel::onSelectDate,
+                        timezoneId = timezoneId,
+                        contextLabel = if (lang == AppLanguage.HINDI) {
+                            "वार स्वामी ग्रह स्वतः चयनित · दिन बदलें"
+                        } else {
+                            "Day ruler Graha auto-selected · Change date"
+                        },
+                        tagPrefix = "mantras_date"
+                    )
+                }
+
                 item(key = "selector") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(remedies, key = { it.id }) { graha ->
                             val isSelected = graha.id == selected.id
+                            val isDayLord = graha.id == dayLordId
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
@@ -153,6 +207,13 @@ fun NavagrahaMantrasScreen(
                                         style = MaterialTheme.typography.labelLarge,
                                         color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                     )
+                                    if (isDayLord) {
+                                        Text(
+                                            text = "★",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                 }
                             }
                         }

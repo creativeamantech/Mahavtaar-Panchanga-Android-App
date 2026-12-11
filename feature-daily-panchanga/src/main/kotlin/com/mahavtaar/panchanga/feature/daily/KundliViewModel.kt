@@ -3,13 +3,26 @@ package com.mahavtaar.panchanga.feature.daily
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mahavtaar.panchanga.core.TimeFormatters
+import com.mahavtaar.panchanga.data.session.PanchangaSessionHolder
+import com.mahavtaar.panchanga.domain.model.BirthCircumstanceFlags
+import com.mahavtaar.panchanga.domain.model.BphsCalculationConfig
+import com.mahavtaar.panchanga.domain.model.BphsGlossaryEntry
+import com.mahavtaar.panchanga.domain.model.BphsKundliMilanReport
+import com.mahavtaar.panchanga.domain.model.BtrRectificationSnapshot
 import com.mahavtaar.panchanga.domain.model.CityLocation
+import com.mahavtaar.panchanga.domain.model.DashaSubLevelNode
+import com.mahavtaar.panchanga.domain.model.DetailedAntardashaPhala
 import com.mahavtaar.panchanga.domain.model.GocharReport
 import com.mahavtaar.panchanga.domain.model.GunaMilanReport
 import com.mahavtaar.panchanga.domain.model.KundliBirthInput
 import com.mahavtaar.panchanga.domain.model.KundliJsonExporter
 import com.mahavtaar.panchanga.domain.model.KundliReport
+import com.mahavtaar.panchanga.domain.model.MonthlyKakshyaDay
+import com.mahavtaar.panchanga.domain.model.NashtaJatakaResult
 import com.mahavtaar.panchanga.domain.model.SavedKundliChart
+import com.mahavtaar.panchanga.domain.model.ShantiVidhiProtocol
+import com.mahavtaar.panchanga.domain.model.SudarshanaChakraState
+import com.mahavtaar.panchanga.domain.model.SudarshanaHouseTripleVerdict
 import com.mahavtaar.panchanga.domain.model.UserPreferences
 import com.mahavtaar.panchanga.domain.repository.AstrologyRepository
 import com.mahavtaar.panchanga.domain.repository.LocationRepository
@@ -37,6 +50,7 @@ enum class KundliTab {
     JAIMINI,
     YOGAS,
     GOCHAR,
+    REMEDIES_CLASSICAL,
     AUDIT_EXPORT,
     GUNA_MILAN
 }
@@ -44,6 +58,9 @@ enum class KundliTab {
 data class KundliUiState(
     val preferences: UserPreferences = UserPreferences(),
     val input: KundliBirthInput = KundliBirthInput(),
+    val bphsConfig: BphsCalculationConfig = BphsCalculationConfig(),
+    val showBphsSettings: Boolean = false,
+    val nashtaJatakaResult: NashtaJatakaResult? = null,
     val savedCharts: List<SavedKundliChart> = emptyList(),
     val savedLocations: List<CityLocation> = emptyList(),
     val citySearchQuery: String = "",
@@ -68,23 +85,50 @@ data class KundliUiState(
     val girlPada: Int = 2,
     val girlRasi: Int = 1,
     val girlManglik: Boolean = false,
-    val gunaMilanReport: GunaMilanReport? = null
+    val gunaMilanReport: GunaMilanReport? = null,
+    // Phase 5-8 interactive extensions
+    val expandedSubLevels: Map<String, List<DashaSubLevelNode>> = emptyMap(),
+    val selectedDetailedPair: DetailedAntardashaPhala? = null,
+    val sudarshanaTargetDate: LocalDate? = null,
+    val sudarshanaOverride: SudarshanaChakraState? = null,
+    val sudarshanaVerdictsOverride: List<SudarshanaHouseTripleVerdict>? = null,
+    val sudarshanaSelectedHouse: Int = 1,
+    val showBtrStudio: Boolean = false,
+    val btrOffsetSeconds: Int = 0,
+    val btrLifeEventYear: Int? = null,
+    val btrSnapshot: BtrRectificationSnapshot? = null,
+    val birthCircumstances: BirthCircumstanceFlags = BirthCircumstanceFlags(),
+    val shantiVidhiProtocolsOverride: List<ShantiVidhiProtocol> = emptyList(),
+    // Phase 9-12 Encyclopedic extensions (Glossary, 2-Chart Milan Studio, Monthly Kakshya Calendar)
+    val showBphsGlossary: Boolean = false,
+    val glossaryEntries: List<BphsGlossaryEntry> = emptyList(),
+    val showKundliMilanStudio: Boolean = false,
+    val milanGroomChartId: Long? = null,
+    val milanBrideChartId: Long? = null,
+    val isComputingMilan: Boolean = false,
+    val bphsMilanReport: BphsKundliMilanReport? = null,
+    val kakshyaCalendarYear: Int = LocalDate.now().year,
+    val kakshyaCalendarMonth: Int = LocalDate.now().monthValue,
+    val monthlyKakshyaCalendar: List<MonthlyKakshyaDay> = emptyList()
 )
 
 @HiltViewModel
 class KundliViewModel @Inject constructor(
     private val astrologyRepository: AstrologyRepository,
     private val preferencesRepository: UserPreferencesRepository,
-    private val locationRepository: LocationRepository
+    private val locationRepository: LocationRepository,
+    private val sessionHolder: PanchangaSessionHolder
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(KundliUiState())
+    private val _uiState = MutableStateFlow(KundliUiState(selectedTransitDate = sessionHolder.selectedDate.value))
     val uiState: StateFlow<KundliUiState> = _uiState.asStateFlow()
     private var initializedLocation = false
 
     init {
         viewModelScope.launch {
             preferencesRepository.preferences.collect { prefs ->
+                val prevConfig = _uiState.value.bphsConfig
+                val prevAyanamsha = _uiState.value.input.ayanamsha
                 _uiState.update { cur ->
                     val nextInput = if (!initializedLocation) {
                         initializedLocation = true
@@ -92,17 +136,56 @@ class KundliViewModel @Inject constructor(
                     } else {
                         cur.input.copy(ayanamsha = prefs.ayanamsha)
                     }
-                    cur.copy(preferences = prefs, input = nextInput)
+                    cur.copy(preferences = prefs, input = nextInput, bphsConfig = prefs.bphsConfig)
                 }
                 if (_uiState.value.report == null) {
                     computeKundli()
                     recomputeGunaMilan()
+                } else if (prevConfig != prefs.bphsConfig || prevAyanamsha != prefs.ayanamsha) {
+                    computeKundli()
+                }
+            }
+        }
+        viewModelScope.launch {
+            sessionHolder.selectedDate.collect { date ->
+                val rep = _uiState.value.report
+                if (rep != null) {
+                    val ayanamsha = _uiState.value.input.ayanamsha
+                    val gochar = astrologyRepository.computeGocharForDate(
+                        natalMoonSignIndex = rep.moonSignIndex,
+                        natalLagnaSignIndex = rep.lagnaSignIndex,
+                        transitDate = date,
+                        ayanamsha = ayanamsha
+                    )
+                    val refreshedReport = runCatching {
+                        astrologyRepository.computeDateDependentBphs(rep, date)
+                    }.getOrDefault(rep)
+                    val kakshyaCal = runCatching {
+                        astrologyRepository.computeMonthlyKakshyaCalendar(refreshedReport, date.year, date.monthValue)
+                    }.getOrDefault(emptyList())
+                    _uiState.update {
+                        it.copy(
+                            selectedTransitDate = date,
+                            customGocharReport = gochar,
+                            report = refreshedReport,
+                            kakshyaCalendarYear = date.year,
+                            kakshyaCalendarMonth = date.monthValue,
+                            monthlyKakshyaCalendar = kakshyaCal
+                        )
+                    }
+                } else {
+                    _uiState.update { it.copy(selectedTransitDate = date) }
                 }
             }
         }
         viewModelScope.launch {
             astrologyRepository.observeSavedKundliCharts().collect { charts ->
-                _uiState.update { it.copy(savedCharts = charts) }
+                _uiState.update { cur ->
+                    val gId = cur.milanGroomChartId?.takeIf { id -> charts.any { it.id == id } } ?: charts.firstOrNull()?.id
+                    val bId = cur.milanBrideChartId?.takeIf { id -> charts.any { it.id == id } }
+                        ?: charts.drop(1).firstOrNull()?.id ?: charts.firstOrNull()?.id
+                    cur.copy(savedCharts = charts, milanGroomChartId = gId, milanBrideChartId = bId)
+                }
             }
         }
         viewModelScope.launch {
@@ -152,6 +235,235 @@ class KundliViewModel @Inject constructor(
 
     fun selectVarga(code: String) {
         _uiState.update { it.copy(selectedVargaCode = code) }
+    }
+
+    fun setShowBphsSettings(show: Boolean) {
+        _uiState.update { it.copy(showBphsSettings = show) }
+    }
+
+    fun updateBphsConfig(config: BphsCalculationConfig) {
+        _uiState.update { it.copy(bphsConfig = config) }
+        viewModelScope.launch {
+            preferencesRepository.setBphsConfig(config)
+        }
+        computeKundli()
+    }
+
+    fun runNashtaJataka() {
+        val s = _uiState.value
+        val result = astrologyRepository.computeNashtaJataka(
+            location = s.input.location,
+            ayanamsha = s.input.ayanamsha,
+            queryTimestampMs = System.currentTimeMillis()
+        )
+        _uiState.update { it.copy(nashtaJatakaResult = result) }
+    }
+
+    fun runInteractiveNashtaJataka(directionIndex: Int, aksharaIndex: Int, limbIndex: Int) {
+        val s = _uiState.value
+        val result = astrologyRepository.computeInteractiveNashtaJataka(
+            location = s.input.location,
+            ayanamsha = s.input.ayanamsha,
+            queryTimestampMs = System.currentTimeMillis(),
+            directionIndex = directionIndex,
+            aksharaIndex = aksharaIndex,
+            limbIndex = limbIndex
+        )
+        _uiState.update { it.copy(nashtaJatakaResult = result) }
+    }
+
+    fun toggleVimshottariSubLevel(parent: DashaSubLevelNode) {
+        val key = "${parent.level}_${parent.planetId}_${parent.startMs}"
+        val curMap = _uiState.value.expandedSubLevels
+        if (curMap.containsKey(key)) {
+            _uiState.update { it.copy(expandedSubLevels = curMap - key) }
+        } else {
+            val targetMs = _uiState.value.selectedTransitDate
+                .atTime(12, 0)
+                .atZone(TimeFormatters.safeZoneId(_uiState.value.input.location.timezone))
+                .toInstant()
+                .toEpochMilli()
+            val children = astrologyRepository.expandVimshottariSubLevel(parent, targetMs)
+            _uiState.update { it.copy(expandedSubLevels = curMap + (key to children)) }
+        }
+    }
+
+    fun inspectDetailedDashaPair(mahaId: String, antarId: String) {
+        val rep = _uiState.value.report ?: return
+        val detail = astrologyRepository.evaluateDetailedDashaPair(rep, mahaId, antarId)
+        _uiState.update { it.copy(selectedDetailedPair = detail) }
+    }
+
+    fun stepSudarshana(years: Int, months: Int, days: Int) {
+        val rep = _uiState.value.report ?: return
+        val base = _uiState.value.sudarshanaTargetDate ?: _uiState.value.selectedTransitDate
+        val next = base.plusYears(years.toLong()).plusMonths(months.toLong()).plusDays(days.toLong())
+        val (state, verdicts) = astrologyRepository.computeSudarshanaForDate(rep, next)
+        _uiState.update {
+            it.copy(
+                sudarshanaTargetDate = next,
+                sudarshanaOverride = state,
+                sudarshanaVerdictsOverride = verdicts
+            )
+        }
+    }
+
+    fun resetSudarshanaDate() {
+        _uiState.update {
+            it.copy(
+                sudarshanaTargetDate = null,
+                sudarshanaOverride = null,
+                sudarshanaVerdictsOverride = null
+            )
+        }
+    }
+
+    fun selectSudarshanaHouse(houseOffset: Int) {
+        _uiState.update { it.copy(sudarshanaSelectedHouse = houseOffset.coerceIn(1, 12)) }
+    }
+
+    fun setShowBtrStudio(show: Boolean) {
+        if (show) {
+            val s = _uiState.value
+            val snap = astrologyRepository.computeBtrSnapshot(s.input, s.btrOffsetSeconds, s.btrLifeEventYear)
+            _uiState.update { it.copy(showBtrStudio = true, btrSnapshot = snap) }
+        } else {
+            _uiState.update { it.copy(showBtrStudio = false) }
+        }
+    }
+
+    fun stepBtrOffset(deltaSeconds: Int) {
+        val s = _uiState.value
+        val nextOffset = (s.btrOffsetSeconds + deltaSeconds).coerceIn(-7200, 7200)
+        val snap = astrologyRepository.computeBtrSnapshot(s.input, nextOffset, s.btrLifeEventYear)
+        _uiState.update { it.copy(btrOffsetSeconds = nextOffset, btrSnapshot = snap) }
+    }
+
+    fun setBtrLifeEventYear(year: Int?) {
+        val s = _uiState.value
+        val snap = astrologyRepository.computeBtrSnapshot(s.input, s.btrOffsetSeconds, year)
+        _uiState.update { it.copy(btrLifeEventYear = year, btrSnapshot = snap) }
+    }
+
+    fun applyBtrTime() {
+        val s = _uiState.value
+        val deltaSec = s.btrOffsetSeconds
+        _uiState.update { it.copy(showBtrStudio = false, btrOffsetSeconds = 0, btrSnapshot = null) }
+        if (deltaSec != 0) {
+            val cur = s.input
+            val maxDay = LocalDate.of(cur.year.coerceIn(1900, 2100), cur.month.coerceIn(1, 12), 1).lengthOfMonth()
+            val dt = LocalDateTime.of(
+                cur.year.coerceIn(1900, 2100),
+                cur.month.coerceIn(1, 12),
+                cur.day.coerceIn(1, maxDay),
+                cur.hour.coerceIn(0, 23),
+                cur.minute.coerceIn(0, 59),
+                cur.second.coerceIn(0, 59)
+            ).plusSeconds(deltaSec.toLong())
+            _uiState.update {
+                it.copy(
+                    input = cur.copy(
+                        year = dt.year,
+                        month = dt.monthValue,
+                        day = dt.dayOfMonth,
+                        hour = dt.hour,
+                        minute = dt.minute,
+                        second = dt.second
+                    ),
+                    statusMessage = "Rectified birth time by ${if (deltaSec > 0) "+" else ""}${deltaSec}s"
+                )
+            }
+            computeKundli()
+        }
+    }
+
+    fun updateBirthCircumstances(flags: BirthCircumstanceFlags) {
+        val rep = _uiState.value.report
+        val updatedProtocols = if (rep != null) {
+            astrologyRepository.computeShantiVidhiWithCircumstances(rep, flags)
+        } else emptyList()
+        _uiState.update {
+            it.copy(
+                birthCircumstances = flags,
+                shantiVidhiProtocolsOverride = updatedProtocols
+            )
+        }
+    }
+
+    fun setDefaultKundliChart(chartId: Long?) {
+        viewModelScope.launch {
+            preferencesRepository.setDefaultKundliChartId(chartId)
+            _uiState.update {
+                it.copy(statusMessage = if (chartId != null) "Default chart linked to Daily Panchanga" else "Default Panchanga chart cleared")
+            }
+        }
+    }
+
+    fun setShowBphsGlossary(show: Boolean) {
+        if (show && _uiState.value.glossaryEntries.isEmpty()) {
+            val entries = astrologyRepository.getBphsGlossary()
+            _uiState.update { it.copy(showBphsGlossary = true, glossaryEntries = entries) }
+        } else {
+            _uiState.update { it.copy(showBphsGlossary = show) }
+        }
+    }
+
+    fun setShowKundliMilanStudio(show: Boolean) {
+        _uiState.update { it.copy(showKundliMilanStudio = show) }
+    }
+
+    fun selectMilanGroom(chartId: Long) {
+        _uiState.update { it.copy(milanGroomChartId = chartId) }
+    }
+
+    fun selectMilanBride(chartId: Long) {
+        _uiState.update { it.copy(milanBrideChartId = chartId) }
+    }
+
+    fun computeBphsKundliMilan() {
+        val s = _uiState.value
+        val groomInput = s.savedCharts.firstOrNull { it.id == s.milanGroomChartId }?.input ?: s.input
+        val brideInput = s.savedCharts.firstOrNull { it.id == s.milanBrideChartId }?.input
+            ?: s.input.copy(
+                name = if (s.girlName.isNotBlank()) s.girlName else "Partner B",
+                year = (s.input.year + 2).coerceAtMost(2020),
+                month = ((s.input.month + 3) % 12) + 1,
+                day = ((s.input.day + 9) % 27) + 1
+            )
+        viewModelScope.launch {
+            _uiState.update { it.copy(isComputingMilan = true) }
+            runCatching {
+                astrologyRepository.computeBphsKundliMilan(
+                    groomInput = groomInput,
+                    brideInput = brideInput,
+                    bphsConfig = s.bphsConfig
+                )
+            }.onSuccess { milan ->
+                _uiState.update { it.copy(isComputingMilan = false, bphsMilanReport = milan) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(isComputingMilan = false, statusMessage = err.message ?: "Kundli Milan computation failed")
+                }
+            }
+        }
+    }
+
+    fun stepKakshyaCalendarMonth(deltaMonths: Int) {
+        val s = _uiState.value
+        val rep = s.report ?: return
+        val nextDate = LocalDate.of(s.kakshyaCalendarYear, s.kakshyaCalendarMonth, 1).plusMonths(deltaMonths.toLong())
+        viewModelScope.launch {
+            val days = runCatching {
+                astrologyRepository.computeMonthlyKakshyaCalendar(rep, nextDate.year, nextDate.monthValue)
+            }.getOrDefault(emptyList())
+            _uiState.update {
+                it.copy(
+                    kakshyaCalendarYear = nextDate.year,
+                    kakshyaCalendarMonth = nextDate.monthValue,
+                    monthlyKakshyaCalendar = days
+                )
+            }
+        }
     }
 
     fun updateBirthInput(transform: (KundliBirthInput) -> KundliBirthInput) {
@@ -292,11 +604,18 @@ class KundliViewModel @Inject constructor(
     fun clearStatusMessage() = _uiState.update { it.copy(statusMessage = null) }
 
     fun computeKundli() {
-        val currentInput = _uiState.value.input
+        val currentState = _uiState.value
+        val currentInput = currentState.input
+        val currentConfig = currentState.bphsConfig
+        val currentDate = currentState.selectedTransitDate
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             runCatching {
-                astrologyRepository.computeKundli(currentInput)
+                astrologyRepository.computeKundli(
+                    input = currentInput,
+                    bphsConfig = currentConfig,
+                    targetDate = currentDate
+                )
             }.onSuccess { rep ->
                 val gochar = astrologyRepository.computeGocharForDate(
                     natalMoonSignIndex = rep.moonSignIndex,
@@ -304,7 +623,27 @@ class KundliViewModel @Inject constructor(
                     transitDate = _uiState.value.selectedTransitDate,
                     ayanamsha = currentInput.ayanamsha
                 )
-                _uiState.update { it.copy(isLoading = false, report = rep, customGocharReport = gochar) }
+                val refreshedProtocols = astrologyRepository.computeShantiVidhiWithCircumstances(rep, _uiState.value.birthCircumstances)
+                val calDate = _uiState.value.selectedTransitDate
+                val kakshyaCal = runCatching {
+                    astrologyRepository.computeMonthlyKakshyaCalendar(rep, calDate.year, calDate.monthValue)
+                }.getOrDefault(emptyList())
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        report = rep,
+                        customGocharReport = gochar,
+                        expandedSubLevels = emptyMap(),
+                        selectedDetailedPair = null,
+                        sudarshanaTargetDate = null,
+                        sudarshanaOverride = null,
+                        sudarshanaVerdictsOverride = null,
+                        shantiVidhiProtocolsOverride = refreshedProtocols,
+                        kakshyaCalendarYear = calDate.year,
+                        kakshyaCalendarMonth = calDate.monthValue,
+                        monthlyKakshyaCalendar = kakshyaCal
+                    )
+                }
             }.onFailure { err ->
                 _uiState.update { it.copy(isLoading = false, errorMessage = err.message ?: "Kundli calculation failed") }
             }
@@ -312,19 +651,16 @@ class KundliViewModel @Inject constructor(
     }
 
     fun updateGocharDate(date: LocalDate) {
-        val rep = _uiState.value.report ?: return
-        val ayanamsha = _uiState.value.input.ayanamsha
-        val gochar = astrologyRepository.computeGocharForDate(
-            natalMoonSignIndex = rep.moonSignIndex,
-            natalLagnaSignIndex = rep.lagnaSignIndex,
-            transitDate = date,
-            ayanamsha = ayanamsha
-        )
-        _uiState.update { it.copy(selectedTransitDate = date, customGocharReport = gochar) }
+        sessionHolder.selectDate(date)
     }
 
+    fun onPreviousDay() = sessionHolder.shiftDays(-1)
+    fun onNextDay() = sessionHolder.shiftDays(1)
+    fun onSelectToday() = sessionHolder.selectToday(_uiState.value.preferences.selectedLocation.timezone)
+    fun onSelectDate(date: LocalDate) = sessionHolder.selectDate(date)
+
     fun resetGocharToday() {
-        updateGocharDate(LocalDate.now())
+        onSelectToday()
     }
 
     fun updateGunaMilan(

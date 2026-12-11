@@ -134,10 +134,16 @@ class SwaraHoraAndNotificationSpeechTest {
 
             // Advance warnings must never reuse live "Started" wording
             if (item.isAdvanceWarning) {
+                val isAgnihotra = item.eventType == VedicAlertEventType.AGNIHOTRA_SUNRISE ||
+                    item.eventType == VedicAlertEventType.AGNIHOTRA_SUNSET
                 assertFalse("Advance body must not say Started: ${item.bodyEn}", item.bodyEn.contains("Started", ignoreCase = true))
                 assertTrue("Advance body should state minutes left: ${item.bodyEn}", item.bodyEn.contains("minutes", ignoreCase = true))
                 assertTrue("Advance speech should state minutes left: ${item.speechEn}", item.speechEn.contains("minutes left", ignoreCase = true))
-                assertTrue("Advance Hindi speech should state बाकी: ${item.speechHi}", item.speechHi.contains("बाकी"))
+                if (isAgnihotra) {
+                    assertTrue("Agnihotra advance Hindi speech should state शेष: ${item.speechHi}", item.speechHi.contains("शेष"))
+                } else {
+                    assertTrue("Advance Hindi speech should state बाकी: ${item.speechHi}", item.speechHi.contains("बाकी"))
+                }
             }
 
             // No confusing dual Surya/Chandra Swara labels anywhere

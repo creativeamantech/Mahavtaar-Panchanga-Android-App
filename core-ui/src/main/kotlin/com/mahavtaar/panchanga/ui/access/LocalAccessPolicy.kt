@@ -79,6 +79,8 @@ object AccessPermissionCatalog {
             if (lang == AppLanguage.HINDI) "दैनिक होरा सारणी" else "Planetary Hora Table"
         AppPageKey.TODAY_SCHEDULE ->
             if (lang == AppLanguage.HINDI) "आज की पूर्ण समय-सारणी" else "Today's Chronological Schedule"
+        AppPageKey.AGNIHOTRA ->
+            if (lang == AppLanguage.HINDI) "अग्निहोत्र (सूर्योदय व सूर्यास्त)" else "Agnihotra (Sunrise & Sunset)"
         AppPageKey.PLANETARY_POSITIONS ->
             if (lang == AppLanguage.HINDI) "नवग्रह स्पष्ट एवं गोचर" else "Planetary Positions (Navagraha)"
         AppPageKey.NAVTATA ->
@@ -123,6 +125,9 @@ object AccessPermissionCatalog {
         AppPageKey.TODAY_SCHEDULE ->
             if (lang == AppLanguage.HINDI) "सूर्योदय से अगले सूर्योदय तक सभी खगोलीय व मुहूर्त घटनाएँ"
             else "All events from sunrise to next sunrise with category filters"
+        AppPageKey.AGNIHOTRA ->
+            if (lang == AppLanguage.HINDI) "सटीक सूर्योदय-सूर्यास्त काउंटडाउन, अग्निहोत्र मंत्र एवं पूर्व रिमाइंडर"
+            else "Exact sunrise & sunset countdowns, Agnihotra mantras, and pre-reminders"
         AppPageKey.PLANETARY_POSITIONS ->
             if (lang == AppLanguage.HINDI) "नवग्रहों के अंश, राशि, नक्षत्र पद, वक्री व अस्त स्थिति"
             else "Sidereal degrees, Rasi, Nakshatra pada, retrograde, and combustion"
@@ -168,9 +173,15 @@ object AccessPermissionCatalog {
         AppFeatureKey.TATTVA_NADI_DETAILS ->
             if (lang == AppLanguage.HINDI) "सूक्ष्म तत्त्व एवं स्वर नाड़ी विवरण"
             else "Micro-Tattva & Swara Nadi Details"
+        AppFeatureKey.HORA_GUIDANCE_DETAILS ->
+            if (lang == AppLanguage.HINDI) "होरा: शुभ/वर्जित कार्य, नाड़ी व तत्त्व ज्ञान व्याख्या"
+            else "Hora: Activity Guidance, Nadi & Tattva Commentary"
         AppFeatureKey.NAVTATA_JOURNAL_SAVE ->
-            if (lang == AppLanguage.HINDI) "नवतारा प्रोफ़ाइल, डायरी एवं रिपोर्ट सेव करना"
-            else "Save Navtara Profiles, Journal & Cloud Reports"
+            if (lang == AppLanguage.HINDI) "नवतारा प्रोफ़ाइल, डायरी एवं फीडबैक सेव करना"
+            else "Save Navtara Profiles, Journal & Daily Feedback"
+        AppFeatureKey.NAVTATA_KNOWLEDGE_DETAILS ->
+            if (lang == AppLanguage.HINDI) "नवतारा: विस्तृत ज्ञान (गंडांत, वेध, परिहार, दशा, २७-चक्र)"
+            else "Navtara: Full Knowledge (Gandanta, Vedha, Parihara, Dasa, 27-Matrix)"
         AppFeatureKey.KUNDLI_ADVANCED_TABS ->
             if (lang == AppLanguage.HINDI) "कुंडली उन्नत टैब (षड्बल, अष्टकवर्ग, KP, जैमिनी)"
             else "Advanced Kundli Tabs (Shadbala, Ashtakavarga, KP, Jaimini)"
@@ -234,6 +245,9 @@ object AccessPermissionCatalog {
         AppFeatureKey.SWARA_TIER_TAPASVI ->
             if (lang == AppLanguage.HINDI) "स्वर स्तर: तपस्वी (उन्नत + तत्त्व)"
             else "Swara Tier: Tapasvī (Advanced + Tattva)"
+        AppFeatureKey.SWARA_KNOWLEDGE_DETAILS ->
+            if (lang == AppLanguage.HINDI) "स्वर: ज्ञान विवरण, श्लोक, CSV व कैलेंडर सिंक"
+            else "Swara: Knowledge Details, Slokas, CSV & Calendar Sync"
         AppFeatureKey.SWARA_GUIDANCE_WORKS ->
             if (lang == AppLanguage.HINDI) "स्वर: शुभ व त्याज्य कार्य मार्गदर्शन"
             else "Swara: Auspicious & Avoided Works Guidance"
@@ -273,9 +287,15 @@ object AccessPermissionCatalog {
         AppFeatureKey.TATTVA_NADI_DETAILS ->
             if (lang == AppLanguage.HINDI) "होरा, पंचांग और समय-सारणी में नाड़ी संधि व तत्त्व चिप्स दिखाएँ"
             else "Display Nadi polarity badges and 5-Tattva breakdowns inside Hora & schedules"
+        AppFeatureKey.HORA_GUIDANCE_DETAILS ->
+            if (lang == AppLanguage.HINDI) "बंद रखने पर होरा में केवल ग्रह, नाड़ी और तत्त्व का समय दिखेगा — कोई ज्ञान या कार्य-सलाह नहीं"
+            else "When off, Hora shows only planet, Nadi, and Tattva timings without commentary or advice"
         AppFeatureKey.NAVTATA_JOURNAL_SAVE ->
-            if (lang == AppLanguage.HINDI) "व्यक्तिगत जन्म नक्षत्र प्रोफ़ाइल और दैनिक अनुभव क्लाउड में सहेजें"
-            else "Persist native Nakshatra profiles, daily journal ratings, and period reports"
+            if (lang == AppLanguage.HINDI) "व्यक्तिगत जन्म नक्षत्र प्रोफ़ाइल और दैनिक फीडबैक सहेजें"
+            else "Persist native Nakshatra profiles and daily end-of-Nakshatra feedback"
+        AppFeatureKey.NAVTATA_KNOWLEDGE_DETAILS ->
+            if (lang == AppLanguage.HINDI) "बंद रखने पर नवतारा में केवल जन्म नक्षत्र, आज का तारा और नक्षत्र-अंत फीडबैक दिखेगा"
+            else "When off, Navtara shows only Janma Nakshatra selector, active Tara, and end-of-Nakshatra feedback"
         AppFeatureKey.KUNDLI_ADVANCED_TABS ->
             if (lang == AppLanguage.HINDI) "कुंडली में षड्बल, अष्टकवर्ग, KP सब-लॉर्ड और जैमिनी कारक टैब खोलें"
             else "Unlock Shadbala, Ashtakavarga, KP cusps/sub-lords, and Jaimini Karaka tabs"
@@ -339,6 +359,9 @@ object AccessPermissionCatalog {
         AppFeatureKey.SWARA_TIER_TAPASVI ->
             if (lang == AppLanguage.HINDI) "पूर्ण तत्त्व हीरो, श्लोक, ५ खगोलीय काल तथा तिथि व नक्षत्र संधि नाड़ी सारणी"
             else "Full Hero with Tattva & Hora pills, Sloka, 5 windows, plus Tithi & Nakshatra boundary Swaras"
+        AppFeatureKey.SWARA_KNOWLEDGE_DETAILS ->
+            if (lang == AppLanguage.HINDI) "बंद रखने पर केवल सक्रिय स्वर नाड़ी (सूर्योदय, सूर्यास्त, तिथि व नक्षत्र) दिखेगी — कोई ज्ञान नहीं"
+            else "When off, Swara shows only active Nadi for Sunrise, Sunset, Tithi, and Nakshatra with zero commentary"
         AppFeatureKey.SWARA_GUIDANCE_WORKS ->
             if (lang == AppLanguage.HINDI) "सक्रिय नाड़ी के लिए शुभ व वर्जित कार्यों की सूची"
             else "Favorable and best-avoided activities for the currently active Nadi"

@@ -103,6 +103,9 @@ internal fun KundliYogasSection(report: KundliReport) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        BphsInteractiveBhavaPhalaCard(report)
+        BphsDeepHouseUpagrahaKarakamshaCard(report)
+
         PanchangaCard {
             SectionHeader(ext.cancellationsLabel.substringAfter("/").trim().ifEmpty { "Yogas" }, VedicLocalizer.rasiNameByZeroIndex(report.lagnaSignIndex, lang))
             Spacer(modifier = Modifier.height(8.dp))
@@ -256,6 +259,8 @@ internal fun KundliGocharSection(
             }
         }
 
+        BphsKakshyaGocharCard(report)
+
         transits.forEach { g ->
             val accent = when {
                 g.hasVedha -> vedic.caution
@@ -339,6 +344,20 @@ internal fun KundliAuditExportSection(
         }
     }
 
+    val savePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            KundliPdfPatrikaExporter.exportToUri(context, uri, report, lang)
+                .onSuccess {
+                    onStatusMessage(if (lang == AppLanguage.HINDI) "BPHS PDF पत्रिका सुरक्षित की गई" else "BPHS PDF Patrika saved")
+                }
+                .onFailure { err ->
+                    onStatusMessage("${ext.exportActionError}: ${err.message.orEmpty()}")
+                }
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (audit != null) {
             PanchangaCard {
@@ -357,9 +376,23 @@ internal fun KundliAuditExportSection(
             SectionHeader(ext.calculationConstantsTitle, VedicLocalizer.ayanamshaLabel(report.input.ayanamsha, lang))
             Spacer(modifier = Modifier.height(8.dp))
             AuditRow(ext.ayanamshaFormulaLabel, "Citra @ 180°00'00\" · Lahiri True Citra")
-            AuditRow(ext.houseSystemLabel, "Whole Sign (Rasi) · Placidus KP Sub")
+            val bphsCfg = report.bphs?.config
+            AuditRow(ext.houseSystemLabel, "${bphsCfg?.houseSystem?.name ?: "SRIPATI"} · Placidus KP Sub")
+            AuditRow("BPHS Gulika / Karaka", "${bphsCfg?.gulikaMode?.name ?: "SATURN_SEGMENT_START"} · ${bphsCfg?.charaKarakaScheme?.name ?: "SEVEN_PLANETS"}")
             AuditRow(ext.siderealYearDaysLabel, "365.256363 d (Dasha) · 365.242199 d (Solar)")
             AuditRow("Precision", "5 decimals (~1.1 m) · Locale.US")
+        }
+
+        Button(
+            onClick = {
+                val fileName = OfflineReportExportHelper.sanitizeFileName("bphs_patrika_${report.input.name}", "pdf")
+                savePdfLauncher.launch(fileName)
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("kundli_export_pdf_patrika_button")
+        ) {
+            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(if (lang == AppLanguage.HINDI) "BPHS PDF जन्म पत्रिका डाउनलोड करें" else "Export Offline BPHS PDF Janam Patrika")
         }
 
         if (canHtmlExport) {

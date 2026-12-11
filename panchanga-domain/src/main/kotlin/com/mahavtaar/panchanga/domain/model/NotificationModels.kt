@@ -313,6 +313,28 @@ enum class VedicAlertEventType(
         defaultDeliveryMode = AlertDeliveryMode.TUNE_AND_VOICE,
         defaultTone = BuiltinVedicTone.TEMPLE_GHANTI
     ),
+    AGNIHOTRA_SUNRISE(
+        category = VedicAlertCategory.ANGAS_CELESTIAL,
+        titleEn = "Morning Agnihotra (Sunrise)",
+        titleHi = "प्रातः अग्निहोत्र (सूर्योदय)",
+        descriptionEn = "Exact sunrise Agnihotra offering mantras & pre-reminders",
+        descriptionHi = "सटीक सूर्योदय अग्निहोत्र मंत्र एवं पूर्व रिमाइंडर",
+        defaultEnabled = false,
+        defaultLeadMinutes = 0,
+        defaultDeliveryMode = AlertDeliveryMode.TUNE_AND_VOICE,
+        defaultTone = BuiltinVedicTone.SHANKH_RESONANCE
+    ),
+    AGNIHOTRA_SUNSET(
+        category = VedicAlertCategory.ANGAS_CELESTIAL,
+        titleEn = "Evening Agnihotra (Sunset)",
+        titleHi = "सायंकाल अग्निहोत्र (सूर्यास्त)",
+        descriptionEn = "Exact sunset Agnihotra offering mantras & pre-reminders",
+        descriptionHi = "सटीक सूर्यास्त अग्निहोत्र मंत्र एवं पूर्व रिमाइंडर",
+        defaultEnabled = false,
+        defaultLeadMinutes = 0,
+        defaultDeliveryMode = AlertDeliveryMode.TUNE_AND_VOICE,
+        defaultTone = BuiltinVedicTone.TEMPLE_GHANTI
+    ),
     MOONRISE(
         category = VedicAlertCategory.ANGAS_CELESTIAL,
         titleEn = "Local Moonrise",
@@ -354,6 +376,17 @@ enum class VedicAlertEventType(
         descriptionHi = "चन्द्रमा के अगले नक्षत्र में प्रवेश पर सूचना",
         defaultEnabled = false,
         defaultLeadMinutes = 15,
+        defaultDeliveryMode = AlertDeliveryMode.TUNE_AND_VOICE,
+        defaultTone = BuiltinVedicTone.SOFT_CHIME
+    ),
+    NAVTATA_NAKSHATRA_FEEDBACK(
+        category = VedicAlertCategory.ANGAS_CELESTIAL,
+        titleEn = "Navtara End-of-Nakshatra Feedback",
+        titleHi = "नवतारा नक्षत्र समाप्ति फीडबैक",
+        descriptionEn = "Asks how your day went when the active Nakshatra finishes",
+        descriptionHi = "नक्षत्र समाप्त होने पर आपका दिन कैसा रहा इसका फीडबैक पूछता है",
+        defaultEnabled = false,
+        defaultLeadMinutes = 0,
         defaultDeliveryMode = AlertDeliveryMode.TUNE_AND_VOICE,
         defaultTone = BuiltinVedicTone.SOFT_CHIME
     ),
@@ -614,3 +647,54 @@ data class ScheduledAlertItem(
     val status: ScheduledAlertStatus = ScheduledAlertStatus.SCHEDULED,
     val updatedAtMs: Long = 0L
 )
+
+@Serializable
+enum class HealthCheckLevel {
+    PASS,
+    WARNING,
+    CRITICAL
+}
+
+@Serializable
+enum class HealthActionType {
+    NONE,
+    REQUEST_NOTIFICATION_PERMISSION,
+    OPEN_EXACT_ALARM_SETTINGS,
+    OPEN_ALERTS_CHANNEL_SETTINGS,
+    OPEN_RUNNING_CHANNEL_SETTINGS,
+    ENABLE_MASTER_ALERTS,
+    CLEAR_MANUAL_DND,
+    OPEN_QUIET_HOURS_TAB,
+    RESCHEDULE_ALERTS,
+    RUN_SAMPLE_TEST_ALERT
+}
+
+@Serializable
+data class NotificationHealthCheckItem(
+    val id: String,
+    val titleEn: String,
+    val titleHi: String,
+    val detailEn: String,
+    val detailHi: String,
+    val level: HealthCheckLevel,
+    val actionType: HealthActionType = HealthActionType.NONE,
+    val actionLabelEn: String? = null,
+    val actionLabelHi: String? = null
+)
+
+@Serializable
+data class NotificationHealthReport(
+    val overallLevel: HealthCheckLevel = HealthCheckLevel.PASS,
+    val checks: List<NotificationHealthCheckItem> = emptyList(),
+    val quietSuppressedEnabledEvents: List<VedicAlertEventType> = emptyList(),
+    val scheduledCount: Int = 0,
+    val distinctScheduledTypesCount: Int = 0,
+    val alertsChannelEnabled: Boolean = true,
+    val runningNowChannelEnabled: Boolean = true,
+    val runningNowEnabled: Boolean = false,
+    val ttsInitialized: Boolean = false,
+    val ttsHindiAvailable: Boolean = false,
+    val ttsEnglishAvailable: Boolean = false,
+    val checkedAtMs: Long = 0L
+)
+

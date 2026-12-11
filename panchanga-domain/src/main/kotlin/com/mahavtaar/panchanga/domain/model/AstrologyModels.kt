@@ -713,7 +713,8 @@ data class KundliReport(
     val sadeSatiDescHi: String = "",
     val audit: KundliCalculationAudit? = null,
     val birthBalanceEn: String = "",
-    val birthBalanceHi: String = ""
+    val birthBalanceHi: String = "",
+    val bphs: BphsFullReport? = null
 )
 
 @Serializable

@@ -13,11 +13,18 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.mahavtaar.panchanga.domain.model.AgnihotraMantraCatalog
 import com.mahavtaar.panchanga.domain.model.AppLanguage
 import com.mahavtaar.panchanga.domain.model.AppThemeMode
+import com.mahavtaar.panchanga.domain.model.BphsCalculationConfig
+import com.mahavtaar.panchanga.domain.model.BphsCharaKarakaScheme
+import com.mahavtaar.panchanga.domain.model.BphsGulikaMode
+import com.mahavtaar.panchanga.domain.model.BphsHouseSystem
 import com.mahavtaar.panchanga.domain.model.CityLocation
 import com.mahavtaar.panchanga.domain.model.CoordinateSelection
 import com.mahavtaar.panchanga.domain.model.MonthSystem
+import com.mahavtaar.panchanga.domain.model.SwaraCalendarEventType
+import com.mahavtaar.panchanga.domain.model.SwaraCalendarSyncMode
 import com.mahavtaar.panchanga.domain.model.UserPreferences
 import com.mahavtaar.panchanga.domain.model.WidgetGlassStyle
 import com.mahavtaar.panchanga.domain.repository.UserPreferencesRepository
@@ -68,6 +75,21 @@ class UserPreferencesRepositoryImpl @Inject constructor(
         val PINNED_HOME_MODULES = stringPreferencesKey("pinned_home_modules")
         val WIDGET_GLASS_STYLE = stringPreferencesKey("widget_glass_style")
         val WIDGET_OPACITY = floatPreferencesKey("widget_opacity")
+        val AGNIHOTRA_ALERTS_ENABLED = booleanPreferencesKey("agnihotra_alerts_enabled")
+        val AGNIHOTRA_REMINDER_MINUTES = stringPreferencesKey("agnihotra_reminder_minutes")
+        val AGNIHOTRA_KEEP_SCREEN_ON = booleanPreferencesKey("agnihotra_keep_screen_on")
+        val SWARA_CALENDAR_ID = stringPreferencesKey("swara_calendar_id")
+        val SWARA_CALENDAR_NAME = stringPreferencesKey("swara_calendar_name")
+        val SWARA_CALENDAR_MODE = stringPreferencesKey("swara_calendar_mode")
+        val SWARA_CALENDAR_EVENTS = stringPreferencesKey("swara_calendar_events")
+        val SWARA_CALENDAR_REMINDER_MINS = intPreferencesKey("swara_calendar_reminder_mins")
+        val NAVTARA_FEEDBACK_REMINDER_ENABLED = booleanPreferencesKey("navtara_feedback_reminder_enabled")
+        val NAVTARA_NAKSHATRA_CONFIGURED = booleanPreferencesKey("navtara_nakshatra_configured")
+        val LAST_DISMISSED_NAVTARA_FEEDBACK_KEY = stringPreferencesKey("last_dismissed_navtara_feedback_key")
+        val BPHS_HOUSE_SYSTEM = stringPreferencesKey("bphs_house_system")
+        val BPHS_GULIKA_MODE = stringPreferencesKey("bphs_gulika_mode")
+        val BPHS_CHARA_KARAKA_SCHEME = stringPreferencesKey("bphs_chara_karaka_scheme")
+        val DEFAULT_KUNDLI_CHART_ID = longPreferencesKey("default_kundli_chart_id")
     }
 
     private val defaultPrefs = UserPreferences()
@@ -109,6 +131,33 @@ class UserPreferencesRepositoryImpl @Inject constructor(
         val widgetOpacity = (p[Keys.WIDGET_OPACITY] ?: UserPreferences.DEFAULT_WIDGET_OPACITY)
             .coerceIn(UserPreferences.MIN_WIDGET_OPACITY, UserPreferences.MAX_WIDGET_OPACITY)
 
+        val agnihotraRemindersRaw = p[Keys.AGNIHOTRA_REMINDER_MINUTES]
+        val agnihotraReminders = if (agnihotraRemindersRaw == null) {
+            UserPreferences.DEFAULT_AGNIHOTRA_REMINDER_MINUTES
+        } else if (agnihotraRemindersRaw.isBlank()) {
+            emptySet()
+        } else {
+            AgnihotraMantraCatalog.sanitizeReminderMinutes(
+                agnihotraRemindersRaw.split(",").mapNotNull { it.trim().toIntOrNull() }
+            )
+        }
+
+        val swaraCalMode = p[Keys.SWARA_CALENDAR_MODE]?.let { raw ->
+            runCatching { SwaraCalendarSyncMode.valueOf(raw) }.getOrNull()
+        } ?: SwaraCalendarSyncMode.GOOGLE_CLOUD
+        val swaraCalEventsRaw = p[Keys.SWARA_CALENDAR_EVENTS]
+        val swaraCalEvents = if (swaraCalEventsRaw == null) {
+            SwaraCalendarEventType.ALL_DEFAULT
+        } else if (swaraCalEventsRaw.isBlank()) {
+            emptySet()
+        } else {
+            swaraCalEventsRaw.split(",")
+                .mapNotNull { SwaraCalendarEventType.fromKey(it) }
+                .toSet()
+        }
+        val swaraCalReminder = (p[Keys.SWARA_CALENDAR_REMINDER_MINS] ?: UserPreferences.DEFAULT_SWARA_CALENDAR_REMINDER_MINUTES)
+            .coerceIn(-1, 120)
+
         UserPreferences(
             selectedLocation = location,
             monthSystem = MonthSystem.fromKey(p[Keys.MONTH_SYSTEM]),
@@ -127,7 +176,27 @@ class UserPreferencesRepositoryImpl @Inject constructor(
             hasCompletedOnboarding = onboardingDone,
             pinnedHomeModules = pinnedModules,
             widgetGlassStyle = widgetGlassStyle,
-            widgetOpacity = widgetOpacity
+            widgetOpacity = widgetOpacity,
+            agnihotraAlertsEnabled = p[Keys.AGNIHOTRA_ALERTS_ENABLED] ?: true,
+            agnihotraReminderMinutes = agnihotraReminders,
+            agnihotraKeepScreenOn = p[Keys.AGNIHOTRA_KEEP_SCREEN_ON] ?: true,
+            swaraCalendarId = p[Keys.SWARA_CALENDAR_ID]?.takeIf { it.isNotBlank() },
+            swaraCalendarName = p[Keys.SWARA_CALENDAR_NAME]?.takeIf { it.isNotBlank() },
+            swaraCalendarSyncMode = swaraCalMode,
+            swaraCalendarEvents = swaraCalEvents,
+            swaraCalendarReminderMinutes = swaraCalReminder,
+            navtaraFeedbackReminderEnabled = p[Keys.NAVTARA_FEEDBACK_REMINDER_ENABLED] ?: true,
+            navtaraNakshatraConfigured = p[Keys.NAVTARA_NAKSHATRA_CONFIGURED] ?: (p[Keys.BIRTH_NAKSHATRA] != null),
+            lastDismissedNavtaraFeedbackKey = p[Keys.LAST_DISMISSED_NAVTARA_FEEDBACK_KEY].orEmpty(),
+            bphsConfig = BphsCalculationConfig(
+                houseSystem = p[Keys.BPHS_HOUSE_SYSTEM]?.let { runCatching { BphsHouseSystem.valueOf(it) }.getOrNull() }
+                    ?: BphsHouseSystem.SRIPATI,
+                gulikaMode = p[Keys.BPHS_GULIKA_MODE]?.let { runCatching { BphsGulikaMode.valueOf(it) }.getOrNull() }
+                    ?: BphsGulikaMode.SATURN_SEGMENT_START,
+                charaKarakaScheme = p[Keys.BPHS_CHARA_KARAKA_SCHEME]?.let { runCatching { BphsCharaKarakaScheme.valueOf(it) }.getOrNull() }
+                    ?: BphsCharaKarakaScheme.SEVEN_PLANETS
+            ),
+            defaultKundliChartId = p[Keys.DEFAULT_KUNDLI_CHART_ID]
         )
     }
 
@@ -178,6 +247,7 @@ class UserPreferencesRepositoryImpl @Inject constructor(
     override suspend fun setBirthNakshatra(nakshatra: Int) {
         context.panchangaDataStore.edit { p ->
             p[Keys.BIRTH_NAKSHATRA] = nakshatra.coerceIn(1, 27)
+            p[Keys.NAVTARA_NAKSHATRA_CONFIGURED] = true
         }
     }
 
@@ -223,6 +293,84 @@ class UserPreferencesRepositoryImpl @Inject constructor(
         val clamped = opacity.coerceIn(UserPreferences.MIN_WIDGET_OPACITY, UserPreferences.MAX_WIDGET_OPACITY)
         context.panchangaDataStore.edit { p ->
             p[Keys.WIDGET_OPACITY] = clamped
+        }
+    }
+
+    override suspend fun setAgnihotraAlertsEnabled(enabled: Boolean) {
+        context.panchangaDataStore.edit { p ->
+            p[Keys.AGNIHOTRA_ALERTS_ENABLED] = enabled
+        }
+    }
+
+    override suspend fun setAgnihotraReminderMinutes(minutes: Set<Int>) {
+        val sanitized = AgnihotraMantraCatalog.sanitizeReminderMinutes(minutes)
+            .sortedDescending()
+            .joinToString(",")
+        context.panchangaDataStore.edit { p ->
+            p[Keys.AGNIHOTRA_REMINDER_MINUTES] = sanitized
+        }
+    }
+
+    override suspend fun setAgnihotraKeepScreenOn(enabled: Boolean) {
+        context.panchangaDataStore.edit { p ->
+            p[Keys.AGNIHOTRA_KEEP_SCREEN_ON] = enabled
+        }
+    }
+
+    override suspend fun setSwaraCalendarSelection(calendarId: String?, calendarName: String?) {
+        context.panchangaDataStore.edit { p ->
+            if (calendarId.isNullOrBlank()) {
+                p.remove(Keys.SWARA_CALENDAR_ID)
+                p.remove(Keys.SWARA_CALENDAR_NAME)
+            } else {
+                p[Keys.SWARA_CALENDAR_ID] = calendarId.trim()
+                p[Keys.SWARA_CALENDAR_NAME] = calendarName?.trim().orEmpty()
+            }
+        }
+    }
+
+    override suspend fun setSwaraCalendarSyncMode(mode: SwaraCalendarSyncMode) {
+        context.panchangaDataStore.edit { p ->
+            p[Keys.SWARA_CALENDAR_MODE] = mode.name
+        }
+    }
+
+    override suspend fun setSwaraCalendarEvents(events: Set<SwaraCalendarEventType>) {
+        context.panchangaDataStore.edit { p ->
+            p[Keys.SWARA_CALENDAR_EVENTS] = events.joinToString(",") { it.key }
+        }
+    }
+
+    override suspend fun setSwaraCalendarReminderMinutes(minutes: Int) {
+        context.panchangaDataStore.edit { p ->
+            p[Keys.SWARA_CALENDAR_REMINDER_MINS] = minutes.coerceIn(-1, 120)
+        }
+    }
+
+    override suspend fun setNavtaraFeedbackReminderEnabled(enabled: Boolean) {
+        context.panchangaDataStore.edit { p ->
+            p[Keys.NAVTARA_FEEDBACK_REMINDER_ENABLED] = enabled
+        }
+    }
+
+    override suspend fun setLastDismissedNavtaraFeedbackKey(key: String) {
+        context.panchangaDataStore.edit { p ->
+            p[Keys.LAST_DISMISSED_NAVTARA_FEEDBACK_KEY] = key.trim()
+        }
+    }
+
+    override suspend fun setBphsConfig(config: BphsCalculationConfig) {
+        context.panchangaDataStore.edit { p ->
+            p[Keys.BPHS_HOUSE_SYSTEM] = config.houseSystem.name
+            p[Keys.BPHS_GULIKA_MODE] = config.gulikaMode.name
+            p[Keys.BPHS_CHARA_KARAKA_SCHEME] = config.charaKarakaScheme.name
+        }
+    }
+
+    override suspend fun setDefaultKundliChartId(chartId: Long?) {
+        context.panchangaDataStore.edit { p ->
+            if (chartId == null) p.remove(Keys.DEFAULT_KUNDLI_CHART_ID)
+            else p[Keys.DEFAULT_KUNDLI_CHART_ID] = chartId
         }
     }
 

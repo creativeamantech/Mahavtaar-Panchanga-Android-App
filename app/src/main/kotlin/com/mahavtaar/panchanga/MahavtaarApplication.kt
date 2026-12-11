@@ -1,8 +1,6 @@
 package com.mahavtaar.panchanga
 
 import android.app.Application
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.mahavtaar.panchanga.notifications.LiveRunningNotificationManager
@@ -36,24 +34,9 @@ class MahavtaarApplication : Application(), Configuration.Provider {
             }
         }
         super.onCreate()
-        runCatching { createNotificationChannels() }
+        runCatching { notificationScheduler.ensureChannelExists() }
         runCatching { liveRunningNotificationManager.ensureChannelExists() }
         runCatching { notificationScheduler.ensureDailySchedule() }
         runCatching { liveRunningNotificationManager.syncAsync(allowChimeOnTattvaChange = false) }
-    }
-
-    private fun createNotificationChannels() {
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        val managedChannel = NotificationChannel(
-            PanchangaNotificationScheduler.CHANNEL_ID,
-            getString(R.string.notification_channel_name),
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = getString(R.string.notification_channel_description)
-            // Keep OS channel sound silent so our custom Vedic Tune -> Hindi/English Voice engine plays cleanly without overlapping dings
-            setSound(null, null)
-            enableVibration(true)
-        }
-        manager.createNotificationChannel(managedChannel)
     }
 }

@@ -50,6 +50,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.mahavtaar.panchanga.data.session.PanchangaSessionHolder
 import com.mahavtaar.panchanga.domain.model.AnnualFestivalItem
 import com.mahavtaar.panchanga.domain.model.AppFeatureKey
 import com.mahavtaar.panchanga.domain.model.AppLanguage
@@ -57,6 +58,7 @@ import com.mahavtaar.panchanga.domain.model.UserPreferences
 import com.mahavtaar.panchanga.domain.repository.AstrologyRepository
 import com.mahavtaar.panchanga.domain.repository.UserPreferencesRepository
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
+import com.mahavtaar.panchanga.ui.components.CompactDateSwitcherBar
 import com.mahavtaar.panchanga.ui.components.ErrorStateCard
 import com.mahavtaar.panchanga.ui.components.ExpandableInfoCard
 import com.mahavtaar.panchanga.ui.components.InspectorBottomSheetFrame
@@ -74,6 +76,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -82,6 +85,7 @@ import javax.inject.Inject
 
 data class AnnualFestivalsUiState(
     val preferences: UserPreferences = UserPreferences(),
+    val selectedDate: LocalDate = LocalDate.now(),
     val year: Int = LocalDate.now().year,
     val selectedCategory: String = "all",
     val searchQuery: String = "",
@@ -93,18 +97,27 @@ data class AnnualFestivalsUiState(
 @HiltViewModel
 class AnnualFestivalsViewModel @Inject constructor(
     private val astrologyRepository: AstrologyRepository,
-    private val preferencesRepository: UserPreferencesRepository
+    private val preferencesRepository: UserPreferencesRepository,
+    private val sessionHolder: PanchangaSessionHolder
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(AnnualFestivalsUiState())
+    private val _uiState = MutableStateFlow(
+        AnnualFestivalsUiState(
+            selectedDate = sessionHolder.selectedDate.value,
+            year = sessionHolder.selectedDate.value.year
+        )
+    )
     val uiState: StateFlow<AnnualFestivalsUiState> = _uiState.asStateFlow()
     private var lastComputeKey: String? = null
 
     init {
         viewModelScope.launch {
-            preferencesRepository.preferences.collect { prefs ->
-                _uiState.update { it.copy(preferences = prefs) }
-                triggerLoadIfNeeded(prefs, _uiState.value.year)
+            combine(preferencesRepository.preferences, sessionHolder.selectedDate) { prefs, date ->
+                prefs to date
+            }.collect { (prefs, date) ->
+                val clampedYear = date.year.coerceIn(1950, 2099)
+                _uiState.update { it.copy(preferences = prefs, selectedDate = date, year = clampedYear) }
+                triggerLoadIfNeeded(prefs, clampedYear)
             }
         }
     }
@@ -131,16 +144,21 @@ class AnnualFestivalsViewModel @Inject constructor(
         }
     }
 
+    fun onPreviousDay() = sessionHolder.shiftDays(-1)
+    fun onNextDay() = sessionHolder.shiftDays(1)
+    fun onSelectToday() = sessionHolder.selectToday(_uiState.value.preferences.selectedLocation.timezone)
+    fun onSelectDate(date: LocalDate) = sessionHolder.selectDate(date)
+
     fun previousYear() {
         val nextYear = (_uiState.value.year - 1).coerceAtLeast(1950)
-        _uiState.update { it.copy(year = nextYear) }
-        triggerLoadIfNeeded(_uiState.value.preferences, nextYear)
+        val cur = _uiState.value.selectedDate
+        sessionHolder.selectDate(cur.withYear(nextYear))
     }
 
     fun nextYear() {
         val nextYear = (_uiState.value.year + 1).coerceAtMost(2099)
-        _uiState.update { it.copy(year = nextYear) }
-        triggerLoadIfNeeded(_uiState.value.preferences, nextYear)
+        val cur = _uiState.value.selectedDate
+        sessionHolder.selectDate(cur.withYear(nextYear))
     }
 
     fun selectCategory(cat: String) = _uiState.update { it.copy(selectedCategory = cat) }
@@ -248,6 +266,18 @@ fun AnnualFestivalsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item(key = "festivals_date_switcher") {
+                    CompactDateSwitcherBar(
+                        selectedDate = state.selectedDate,
+                        onPreviousDay = viewModel::onPreviousDay,
+                        onNextDay = viewModel::onNextDay,
+                        onSelectToday = viewModel::onSelectToday,
+                        onSelectDate = viewModel::onSelectDate,
+                        timezoneId = state.preferences.selectedLocation.timezone,
+                        tagPrefix = "festivals_date"
+                    )
+                }
+
                 item(key = "year_bar") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

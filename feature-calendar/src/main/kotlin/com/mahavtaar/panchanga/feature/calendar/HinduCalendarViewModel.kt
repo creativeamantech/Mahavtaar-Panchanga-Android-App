@@ -28,6 +28,7 @@ sealed interface CalendarContentState {
 
 data class HinduCalendarUiState(
     val preferences: UserPreferences = UserPreferences(),
+    val selectedDate: LocalDate = LocalDate.now(),
     val yearMonth: YearMonth = YearMonth.now(),
     val selectedDay: MonthlyCalendarDay? = null,
     val content: CalendarContentState = CalendarContentState.Loading
@@ -40,12 +41,33 @@ class HinduCalendarViewModel @Inject constructor(
     private val getMonthlyCalendar: GetMonthlyCalendarUseCase
 ) : ViewModel() {
 
-    private val displayedMonth = MutableStateFlow(YearMonth.now())
-    private val _uiState = MutableStateFlow(HinduCalendarUiState())
+    private val displayedMonth = MutableStateFlow(YearMonth.from(sessionHolder.selectedDate.value))
+    private val _uiState = MutableStateFlow(
+        HinduCalendarUiState(
+            selectedDate = sessionHolder.selectedDate.value,
+            yearMonth = YearMonth.from(sessionHolder.selectedDate.value)
+        )
+    )
     val uiState: StateFlow<HinduCalendarUiState> = _uiState.asStateFlow()
     private var lastComputeKey: String? = null
 
     init {
+        viewModelScope.launch {
+            sessionHolder.selectedDate.collect { date ->
+                val targetYm = YearMonth.from(date)
+                val successDays = (_uiState.value.content as? CalendarContentState.Success)?.days.orEmpty()
+                val matchingDay = successDays.firstOrNull { it.dateIso == date.toString() }
+                _uiState.update { cur ->
+                    cur.copy(
+                        selectedDate = date,
+                        selectedDay = matchingDay ?: cur.selectedDay
+                    )
+                }
+                if (displayedMonth.value != targetYm) {
+                    displayedMonth.value = targetYm
+                }
+            }
+        }
         viewModelScope.launch {
             combine(preferencesRepository.preferences, displayedMonth) { prefs, ym -> prefs to ym }
                 .collect { (prefs, ym) ->
@@ -91,12 +113,17 @@ class HinduCalendarViewModel @Inject constructor(
         displayedMonth.value = displayedMonth.value.plusMonths(1)
     }
 
+    fun onPreviousDay() = sessionHolder.shiftDays(-1)
+    fun onNextDay() = sessionHolder.shiftDays(1)
+    fun onSelectDate(date: LocalDate) = sessionHolder.selectDate(date)
+
     fun selectMonthSystem(system: MonthSystem) {
         viewModelScope.launch { preferencesRepository.setMonthSystem(system) }
     }
 
     fun selectDay(day: MonthlyCalendarDay) {
         _uiState.update { it.copy(selectedDay = day) }
+        sessionHolder.selectDate(LocalDate.of(day.year, day.month, day.dayOfMonth))
     }
 
     fun openDayInPanchanga(day: MonthlyCalendarDay) {

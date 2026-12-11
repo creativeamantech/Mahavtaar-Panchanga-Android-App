@@ -26,11 +26,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelfImprovement
+import androidx.compose.material.icons.rounded.Spa
+import androidx.compose.material.icons.rounded.Timeline
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -96,14 +102,21 @@ import java.util.Locale
 fun HoraScreen(
     onOpenLocations: () -> Unit,
     onOpenNotificationStudio: () -> Unit = {},
+    onOpenGlobalSearch: () -> Unit = {},
+    onOpenSwaraYoga: () -> Unit = {},
+    onOpenTattva: () -> Unit = {},
+    onOpenTodaySchedule: () -> Unit = {},
+    onOpenAgnihotra: () -> Unit = {},
     viewModel: HoraViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val appLang = LocalAppLanguage.current
+    val isHi = appLang == AppLanguage.HINDI
     val ext = LocalExtendedStrings.current
     val policy = LocalAccessPolicy.current
     val canPickLocation = policy.canAccessPage(AppPageKey.LOCATIONS)
     val canTattvaNadi = policy.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)
+    val showHoraGuidance = policy.hasFeature(AppFeatureKey.HORA_GUIDANCE_DETAILS)
     var inspectedHora by remember { mutableStateOf<HoraPeriod?>(null) }
 
     Box(
@@ -137,6 +150,87 @@ fun HoraScreen(
                 )
             }
 
+            item(key = "live_timings_switcher") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = true,
+                            onClick = {},
+                            label = { Text(if (isHi) "होरा" else "Hora", maxLines = 1) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            modifier = Modifier.testTag("live_switch_hora")
+                        )
+                        if (policy.canAccessPage(AppPageKey.SWARA_YOGA)) {
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenSwaraYoga,
+                                label = { Text(if (isHi) "स्वर योग" else "Swara", maxLines = 1) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Air, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                modifier = Modifier.testTag("live_switch_swara")
+                            )
+                        }
+                        if (policy.canAccessPage(AppPageKey.TATTVA)) {
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenTattva,
+                                label = { Text(if (isHi) "तत्त्व" else "Tattva", maxLines = 1) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Spa, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                modifier = Modifier.testTag("live_switch_tattva")
+                            )
+                        }
+                        if (policy.canAccessPage(AppPageKey.TODAY_SCHEDULE)) {
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenTodaySchedule,
+                                label = { Text(if (isHi) "दिनचर्या" else "Schedule", maxLines = 1) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Timeline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                modifier = Modifier.testTag("live_switch_schedule")
+                            )
+                        }
+                        if (policy.canAccessPage(AppPageKey.AGNIHOTRA)) {
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenAgnihotra,
+                                label = { Text(if (isHi) "अग्निहोत्र" else "Agnihotra", maxLines = 1) },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                modifier = Modifier.testTag("live_switch_agnihotra")
+                            )
+                        }
+                    }
+                    if (showHoraGuidance || policy.canAccessPage(AppPageKey.HOME)) {
+                        FilledTonalIconButton(
+                            onClick = onOpenGlobalSearch,
+                            modifier = Modifier.testTag("hora_open_search")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Search,
+                                contentDescription = if (isHi) "खोजें" else "Search",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             when (val content = state.content) {
                 is HoraContentState.Loading -> item { LoadingStateBox() }
                 is HoraContentState.Error -> item {
@@ -152,7 +246,7 @@ fun HoraScreen(
                         )
                     }
 
-                    if (canTattvaNadi) {
+                    if (canTattvaNadi && showHoraGuidance) {
                         item(key = "nadi_guidance_banner") {
                             NadiGuidanceBannerCard(swaraYoga = content.snapshot.swaraYoga, dailyHoras = content.dailyHoras)
                         }
@@ -311,6 +405,7 @@ private fun ActiveHoraHeroCard(
     val policy = LocalAccessPolicy.current
     val canTattvaNadi = policy.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)
     val canNotifs = policy.hasFeature(AppFeatureKey.NOTIFICATIONS_STUDIO)
+    val showHoraGuidance = policy.hasFeature(AppFeatureKey.HORA_GUIDANCE_DETAILS)
     val rulerDisplay = VedicLocalizer.horaRulerName(active.ruler, lang)
     val dayNightText = if (active.isDay) strings.dayLabel else strings.nightLabel
     val (favorable, avoid) = VedicGlossaryCatalog.horaPlanetaryFocus(active.ruler, lang)
@@ -414,19 +509,21 @@ private fun ActiveHoraHeroCard(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "• ${ext.favorableActivitiesLabel}: $favorable",
-            style = MaterialTheme.typography.bodySmall,
-            color = vedic.auspicious
-        )
-        Text(
-            text = "• ${ext.avoidActivitiesLabel}: $avoid",
-            style = MaterialTheme.typography.bodySmall,
-            color = vedic.inauspicious
-        )
+        if (showHoraGuidance) {
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "• ${ext.favorableActivitiesLabel}: $favorable",
+                style = MaterialTheme.typography.bodySmall,
+                color = vedic.auspicious
+            )
+            Text(
+                text = "• ${ext.avoidActivitiesLabel}: $avoid",
+                style = MaterialTheme.typography.bodySmall,
+                color = vedic.inauspicious
+            )
+        }
         if (nextHora != null) {
             Spacer(modifier = Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -446,11 +543,13 @@ private fun ActiveHoraHeroCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        OutlinedButton(onClick = { onInspectHora(active) }, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(strings.details)
+        if (showHoraGuidance) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(onClick = { onInspectHora(active) }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(strings.details)
+            }
         }
     }
 }
@@ -509,6 +608,8 @@ private fun HoraRowCard(
     val ext = LocalExtendedStrings.current
     val rulerDisplay = VedicLocalizer.horaRulerName(hora.ruler, lang)
     val dayNightTag = if (hora.isDay) ext.horaFilterDay else ext.horaFilterNight
+    val policy = LocalAccessPolicy.current
+    val showHoraGuidance = policy.hasFeature(AppFeatureKey.HORA_GUIDANCE_DETAILS)
     val (favorable, avoid) = VedicGlossaryCatalog.horaPlanetaryFocus(hora.ruler, lang)
     val rowActiveTattva = if (isActive) activeTattva else null
 
@@ -594,18 +695,20 @@ private fun HoraRowCard(
             if (isExpanded) {
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "${ext.favorableActivitiesLabel}: $favorable",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = vedic.auspicious
-                )
-                Text(
-                    text = "${ext.avoidActivitiesLabel}: $avoid",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = vedic.inauspicious
-                )
-                if (LocalAccessPolicy.current.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)) {
+                if (showHoraGuidance) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "${ext.favorableActivitiesLabel}: $favorable",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = vedic.auspicious
+                    )
+                    Text(
+                        text = "${ext.avoidActivitiesLabel}: $avoid",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = vedic.inauspicious
+                    )
+                }
+                if (policy.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(strings.fiveSubTattvas, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -651,11 +754,13 @@ private fun HoraRowCard(
                                 accentColor = if (isCurrentTattva) vedic.auspicious else MaterialTheme.colorScheme.primary,
                                 compact = true
                             )
-                            Text(
-                                text = VedicLocalizer.tattvaQuality(t.element, lang),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (showHoraGuidance) {
+                                Text(
+                                    text = VedicLocalizer.tattvaQuality(t.element, lang),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             if (isCurrentTattva) {
                                 val subProgress = ((nowMs - t.startTimeMs).toFloat() / t.durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
                                 LiveNowClarityBanner(
@@ -672,11 +777,13 @@ private fun HoraRowCard(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(onClick = onInspect, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.details)
+                if (showHoraGuidance) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = onInspect, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.details)
+                    }
                 }
             }
         }
@@ -749,8 +856,10 @@ private fun HoraInspectorSheet(
             SwaraNadiBadge(nadi = hora.nadi)
             currentTattva?.let { TattvaBadge(element = it.element) }
         }
-        Text("${ext.favorableActivitiesLabel}: $favorable", style = MaterialTheme.typography.bodyMedium, color = vedic.auspicious)
-        Text("${ext.avoidActivitiesLabel}: $avoid", style = MaterialTheme.typography.bodyMedium, color = vedic.inauspicious)
+        if (policy.hasFeature(AppFeatureKey.HORA_GUIDANCE_DETAILS)) {
+            Text("${ext.favorableActivitiesLabel}: $favorable", style = MaterialTheme.typography.bodyMedium, color = vedic.auspicious)
+            Text("${ext.avoidActivitiesLabel}: $avoid", style = MaterialTheme.typography.bodyMedium, color = vedic.inauspicious)
+        }
         if (canTattvaNadi) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text(strings.fiveSubTattvas, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)

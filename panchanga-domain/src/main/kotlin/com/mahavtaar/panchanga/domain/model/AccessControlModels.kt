@@ -45,6 +45,7 @@ enum class AppPageKey(
 
     HORA(PermissionCategory.TIMINGS_TRANSITS, "hora"),
     TODAY_SCHEDULE(PermissionCategory.TIMINGS_TRANSITS, "today_schedule"),
+    AGNIHOTRA(PermissionCategory.TIMINGS_TRANSITS, "agnihotra"),
     PLANETARY_POSITIONS(PermissionCategory.TIMINGS_TRANSITS, "planetary_positions"),
 
     NAVTATA(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, "navtara"),
@@ -74,8 +75,10 @@ enum class AppFeatureKey(
 
     NOTIFICATIONS_STUDIO(PermissionCategory.TIMINGS_TRANSITS, AppPageKey.TODAY_SCHEDULE),
     TATTVA_NADI_DETAILS(PermissionCategory.TIMINGS_TRANSITS, AppPageKey.HORA),
+    HORA_GUIDANCE_DETAILS(PermissionCategory.TIMINGS_TRANSITS, AppPageKey.HORA),
 
     NAVTATA_JOURNAL_SAVE(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, AppPageKey.NAVTATA),
+    NAVTATA_KNOWLEDGE_DETAILS(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, AppPageKey.NAVTATA),
     KUNDLI_ADVANCED_TABS(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, AppPageKey.KUNDLI),
     KUNDLI_SAVE_IMPORT(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, AppPageKey.KUNDLI),
 
@@ -99,6 +102,7 @@ enum class AppFeatureKey(
     SWARA_TIER_SADHAK(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, AppPageKey.SWARA_YOGA),
     SWARA_TIER_YOGI(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, AppPageKey.SWARA_YOGA),
     SWARA_TIER_TAPASVI(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, AppPageKey.SWARA_YOGA),
+    SWARA_KNOWLEDGE_DETAILS(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, AppPageKey.SWARA_YOGA),
     SWARA_GUIDANCE_WORKS(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, AppPageKey.SWARA_YOGA),
     SWARA_TITHI_RULES_TABLE(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, AppPageKey.SWARA_YOGA),
     SWARA_TATTVA_EXPLORER(PermissionCategory.ASTROLOGY_NAVTATA_KUNDLI, AppPageKey.SWARA_YOGA),
@@ -146,7 +150,14 @@ data class AccessPolicy(
         get() = role == UserRole.ADMIN && status == AccessStatus.ACTIVE
 
     fun canAccessPage(key: AppPageKey): Boolean =
-        isAdmin || (status == AccessStatus.ACTIVE && key in allowedPages)
+        isAdmin || (status == AccessStatus.ACTIVE && (
+            key in allowedPages ||
+                (key == AppPageKey.AGNIHOTRA && (
+                    AppPageKey.HOME in allowedPages ||
+                        AppPageKey.DAILY_PANCHANGA in allowedPages ||
+                        AppPageKey.TODAY_SCHEDULE in allowedPages
+                    ))
+            ))
 
     fun hasFeature(key: AppFeatureKey): Boolean =
         isAdmin || (status == AccessStatus.ACTIVE && key in allowedFeatures)
@@ -158,10 +169,33 @@ data class AccessPolicy(
         if (AppPageKey.DAILY_PANCHANGA in allowedPages) return AppPageKey.DAILY_PANCHANGA
         if (AppPageKey.CALENDAR in allowedPages) return AppPageKey.CALENDAR
         if (AppPageKey.HORA in allowedPages) return AppPageKey.HORA
+        if (AppPageKey.SWARA_YOGA in allowedPages) return AppPageKey.SWARA_YOGA
+        if (AppPageKey.NAVTATA in allowedPages) return AppPageKey.NAVTATA
         return allowedPages.firstOrNull() ?: AppPageKey.EVENTS_TIMELINE
     }
 
     companion object {
+        /**
+         * Dedicated zero-knowledge preset: Pure Swara Nadi (Sunrise/Sunset/Tithi/Nakshatra) +
+         * Pure Hora (Hora + Nadi + Tattva only) + Navtara (Janma Nakshatra + end-of-Nakshatra feedback).
+         */
+        val PURE_SWARA_HORA_NAVTATA_PAGES: Set<AppPageKey> = setOf(
+            AppPageKey.SWARA_YOGA,
+            AppPageKey.HORA,
+            AppPageKey.NAVTATA
+        )
+
+        val PURE_SWARA_HORA_NAVTATA_FEATURES: Set<AppFeatureKey> = setOf(
+            AppFeatureKey.TATTVA_NADI_DETAILS,
+            AppFeatureKey.NAVTATA_JOURNAL_SAVE
+        )
+
+        fun isPureSwaraHoraNavtaraPreset(
+            pages: Set<AppPageKey>,
+            features: Set<AppFeatureKey>
+        ): Boolean = pages == PURE_SWARA_HORA_NAVTATA_PAGES &&
+            features == PURE_SWARA_HORA_NAVTATA_FEATURES
+
         val ADMIN_FULL = AccessPolicy(
             userId = "admin",
             email = ROOT_ADMIN_EMAIL,
@@ -180,6 +214,16 @@ data class AccessPolicy(
             status = AccessStatus.ACTIVE,
             allowedPages = setOf(AppPageKey.EVENTS_TIMELINE),
             allowedFeatures = emptySet()
+        )
+
+        val PURE_SWARA_HORA_NAVTATA = AccessPolicy(
+            userId = "pure_swara_hora_navtara",
+            email = "",
+            displayName = null,
+            role = UserRole.USER,
+            status = AccessStatus.ACTIVE,
+            allowedPages = PURE_SWARA_HORA_NAVTATA_PAGES,
+            allowedFeatures = PURE_SWARA_HORA_NAVTATA_FEATURES
         )
     }
 }

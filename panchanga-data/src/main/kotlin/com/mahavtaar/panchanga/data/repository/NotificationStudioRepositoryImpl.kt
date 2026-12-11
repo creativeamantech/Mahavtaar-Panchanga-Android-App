@@ -202,6 +202,10 @@ class NotificationStudioRepositoryImpl @Inject constructor(
         scheduledAlertDao.pruneOldHistory(sevenDaysAgo)
     }
 
+    override suspend fun upsertScheduledAlert(alert: ScheduledAlertItem) {
+        scheduledAlertDao.upsertAll(listOf(alert.toEntity()))
+    }
+
     override suspend fun markAlertStatus(id: String, status: ScheduledAlertStatus, timestampMs: Long) {
         scheduledAlertDao.updateStatus(id, status.name, timestampMs)
     }

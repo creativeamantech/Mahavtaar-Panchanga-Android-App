@@ -23,10 +23,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -57,8 +61,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mahavtaar.panchanga.core.TimeFormatters
 import com.mahavtaar.panchanga.domain.model.AngaSegment
 import com.mahavtaar.panchanga.domain.model.AppFeatureKey
+import com.mahavtaar.panchanga.domain.model.AppLanguage
 import com.mahavtaar.panchanga.domain.model.AppPageKey
+import com.mahavtaar.panchanga.domain.model.NatalDailyOverlay
 import com.mahavtaar.panchanga.domain.model.TimingInterval
+import com.mahavtaar.panchanga.ui.components.PanchangaCard
+import com.mahavtaar.panchanga.ui.components.SectionHeader
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
 import com.mahavtaar.panchanga.ui.components.AngaInspectorSheet
 import com.mahavtaar.panchanga.ui.components.AuspiciousnessMeterBar
@@ -102,15 +110,21 @@ private data class DailyAngaInspection(
 @Composable
 fun DailyPanchangaScreen(
     onOpenLocations: () -> Unit,
+    onOpenGlobalSearch: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
+    onOpenAnnualFestivals: () -> Unit = {},
     viewModel: DailyPanchangaViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val lang = LocalAppLanguage.current
+    val isHi = lang == AppLanguage.HINDI
     val strings = LocalStrings.current
     val ext = LocalExtendedStrings.current
     val context = LocalContext.current
     val policy = LocalAccessPolicy.current
     val canLocations = policy.canAccessPage(AppPageKey.LOCATIONS)
+    val canCalendar = policy.canAccessPage(AppPageKey.CALENDAR)
+    val canFestivals = policy.canAccessPage(AppPageKey.ANNUAL_FESTIVALS)
     val canHtmlExport = policy.hasFeature(AppFeatureKey.HTML_EXPORT_PRINT)
     val canGlossary = policy.hasFeature(AppFeatureKey.GLOSSARY_DICTIONARY)
     val canTattvaNadi = policy.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)
@@ -164,6 +178,66 @@ fun DailyPanchangaScreen(
                     onToggleLanguage = viewModel::onToggleLanguage,
                     coordinateSubtitle = "%.5f°, %.5f°".format(Locale.US, loc.latitude, loc.longitude)
                 )
+            }
+
+            item(key = "panchanga_quick_strip") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (canCalendar) {
+                        AssistChip(
+                            onClick = onOpenCalendar,
+                            label = {
+                                Text(
+                                    text = if (isHi) "मासिक कैलेंडर" else "Calendar",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.CalendarMonth,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier.testTag("panchanga_jump_calendar")
+                        )
+                    }
+                    if (canFestivals) {
+                        AssistChip(
+                            onClick = onOpenAnnualFestivals,
+                            label = {
+                                Text(
+                                    text = if (isHi) "व्रत व पर्व" else "Festivals",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.Celebration,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier.testTag("panchanga_jump_festivals")
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    FilledTonalIconButton(
+                        onClick = onOpenGlobalSearch,
+                        modifier = Modifier.testTag("panchanga_open_search")
+                    ) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = if (isHi) "खोजें" else "Search",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             }
 
             item(key = "subtabs") {
@@ -255,6 +329,12 @@ fun DailyPanchangaScreen(
                             snapshot = snap,
                             onOpenGlossary = { query -> if (canGlossary) glossaryQuery = query }
                         )
+                    }
+
+                    state.natalOverlay?.let { overlay ->
+                        item(key = "my_natal_today_card") {
+                            MyNatalTodayPanchangaCard(overlay = overlay)
+                        }
                     }
 
                     if (state.selectedSubTab == 0) {
@@ -688,3 +768,63 @@ private fun AngaDetailCard(
         }
     }
 }
+
+@Composable
+private fun MyNatalTodayPanchangaCard(overlay: NatalDailyOverlay) {
+    val lang = LocalAppLanguage.current
+    val isHi = lang == AppLanguage.HINDI
+    val vedic = LocalVedicColors.current
+    val savColor = if (overlay.personalSavBindus >= 28) vedic.auspicious else vedic.caution
+    val taraColor = if (overlay.tarabalaFavorable) vedic.auspicious else vedic.caution
+    val chandraColor = if (overlay.chandrabalaFavorable) vedic.auspicious else vedic.caution
+
+    PanchangaCard(modifier = Modifier.testTag("daily_my_natal_today_card")) {
+        SectionHeader(
+            title = if (isHi) "मेरी कुंडली · आज का व्यक्तिगत गोचर" else "My Natal Today (${overlay.chartName})",
+            subtitle = if (isHi) "${overlay.chartName} · गोचर चन्द्र: ${VedicLocalizer.rasiShortByZeroIndex(overlay.transitMoonSignIndex, lang)}"
+            else "Transit Moon: ${VedicLocalizer.rasiShortByZeroIndex(overlay.transitMoonSignIndex, lang)} · ${overlay.targetDateIso}"
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            TelemetryStatTile(
+                label = if (isHi) "व्यक्तिगत SAV" else "Personal SAV",
+                value = "${overlay.personalSavBindus}",
+                valueColor = savColor,
+                modifier = Modifier.weight(1f)
+            )
+            TelemetryStatTile(
+                label = if (isHi) "ताराबल" else "Tarabala",
+                value = if (isHi) overlay.tarabalaNameHi else overlay.tarabalaNameEn,
+                valueColor = taraColor,
+                modifier = Modifier.weight(1f)
+            )
+            TelemetryStatTile(
+                label = if (isHi) "चन्द्रबल" else "Chandrabala",
+                value = "H${overlay.chandrabalaHouse}",
+                valueColor = chandraColor,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = (if (isHi) "दशा: " else "Dasha: ") + (if (isHi) overlay.activeDashaCompactHi else overlay.activeDashaCompactEn),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f)
+            )
+            StatusPill(
+                label = if (isHi) "कक्ष्या: ${overlay.moonKakshyaLordHi}" else "Kakshya: ${overlay.moonKakshyaLordEn}",
+                textColor = if (overlay.moonKakshyaAuspicious) vedic.auspicious else vedic.caution,
+                containerColor = if (overlay.moonKakshyaAuspicious) vedic.auspiciousContainer else vedic.cautionContainer
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = if (isHi) overlay.personalSavVerdictHi else overlay.personalSavVerdictEn,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+

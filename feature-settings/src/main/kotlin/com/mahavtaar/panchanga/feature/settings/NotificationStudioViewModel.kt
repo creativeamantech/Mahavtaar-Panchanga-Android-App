@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mahavtaar.panchanga.domain.model.AlertAudioSettings
 import com.mahavtaar.panchanga.domain.model.AppLanguage
+import com.mahavtaar.panchanga.domain.model.NotificationHealthReport
 import com.mahavtaar.panchanga.domain.model.NotificationPreset
 import com.mahavtaar.panchanga.domain.model.NotificationRule
 import com.mahavtaar.panchanga.domain.model.ScheduledAlertItem
@@ -36,6 +37,9 @@ data class NotificationStudioUiState(
     val recentHistory: List<ScheduledAlertItem> = emptyList(),
     val selectedTab: Int = 0,
     val selectedCategory: VedicAlertCategory? = null,
+    val searchQuery: String = "",
+    val showEnabledOnly: Boolean = false,
+    val collapsedCategories: Set<VedicAlertCategory> = emptySet(),
     val editingRule: NotificationRule? = null,
     val isRecording: Boolean = false,
     val recordingElapsedSec: Int = 0,
@@ -43,12 +47,17 @@ data class NotificationStudioUiState(
     val hasNotificationPermission: Boolean = true,
     val canScheduleExactAlarms: Boolean = true,
     val isRescheduling: Boolean = false,
+    val healthReport: NotificationHealthReport? = null,
+    val isRunningHealthCheck: Boolean = false,
     val statusMessage: String? = null
 )
 
 private data class LocalStudioControls(
     val selectedTab: Int = 0,
     val selectedCategory: VedicAlertCategory? = null,
+    val searchQuery: String = "",
+    val showEnabledOnly: Boolean = false,
+    val collapsedCategories: Set<VedicAlertCategory> = emptySet(),
     val editingRule: NotificationRule? = null,
     val isRecording: Boolean = false,
     val recordingElapsedSec: Int = 0,
@@ -56,6 +65,8 @@ private data class LocalStudioControls(
     val hasNotificationPermission: Boolean = true,
     val canScheduleExactAlarms: Boolean = true,
     val isRescheduling: Boolean = false,
+    val healthReport: NotificationHealthReport? = null,
+    val isRunningHealthCheck: Boolean = false,
     val statusMessage: String? = null
 )
 
@@ -99,6 +110,9 @@ class NotificationStudioViewModel @Inject constructor(
             recentHistory = history,
             selectedTab = local.selectedTab,
             selectedCategory = local.selectedCategory,
+            searchQuery = local.searchQuery,
+            showEnabledOnly = local.showEnabledOnly,
+            collapsedCategories = local.collapsedCategories,
             editingRule = local.editingRule,
             isRecording = local.isRecording,
             recordingElapsedSec = local.recordingElapsedSec,
@@ -106,6 +120,8 @@ class NotificationStudioViewModel @Inject constructor(
             hasNotificationPermission = local.hasNotificationPermission,
             canScheduleExactAlarms = local.canScheduleExactAlarms,
             isRescheduling = local.isRescheduling,
+            healthReport = local.healthReport,
+            isRunningHealthCheck = local.isRunningHealthCheck,
             statusMessage = local.statusMessage
         )
     }.stateIn(
@@ -129,6 +145,25 @@ class NotificationStudioViewModel @Inject constructor(
         localState.update { it.copy(selectedCategory = category) }
     }
 
+    fun setSearchQuery(query: String) {
+        localState.update { it.copy(searchQuery = query) }
+    }
+
+    fun toggleShowEnabledOnly() {
+        localState.update { it.copy(showEnabledOnly = !it.showEnabledOnly) }
+    }
+
+    fun toggleCategoryCollapsed(category: VedicAlertCategory) {
+        localState.update { cur ->
+            val next = if (category in cur.collapsedCategories) {
+                cur.collapsedCategories - category
+            } else {
+                cur.collapsedCategories + category
+            }
+            cur.copy(collapsedCategories = next)
+        }
+    }
+
     fun openRuleEditor(rule: NotificationRule) {
         stopAudioPreview()
         localState.update { it.copy(editingRule = rule) }
@@ -144,8 +179,10 @@ class NotificationStudioViewModel @Inject constructor(
     fun applyPreset(preset: NotificationPreset) {
         viewModelScope.launch {
             notificationStudioRepository.applyPreset(preset)
+            syncQuickPrefsFromRules()
             val count = runCatching { alertEnginePort.rescheduleAllAlerts() }.getOrDefault(0)
             runCatching { alertEnginePort.syncRunningNowNotification() }
+            runHealthCheckInternal()
             val isHi = uiState.value.preferences.language == AppLanguage.HINDI
             val presetLabel = if (isHi) preset.titleHi else preset.titleEn
             val msg = if (isHi) {
@@ -182,6 +219,16 @@ class NotificationStudioViewModel @Inject constructor(
         }
     }
 
+    fun clearManualDndFromHealthCheck() {
+        viewModelScope.launch {
+            val current = notificationStudioRepository.getAudioSettings()
+            notificationStudioRepository.updateAudioSettings(
+                current.copy(manualDndEnabled = false, manualDndUntilMs = null)
+            )
+            rescheduleInternal(silent = false)
+        }
+    }
+
     fun togglePersistentRunningNotification(enabled: Boolean) {
         viewModelScope.launch {
             val current = notificationStudioRepository.getAudioSettings()
@@ -195,12 +242,14 @@ class NotificationStudioViewModel @Inject constructor(
                     canScheduleExactAlarms = alertEnginePort.canScheduleExactAlarms()
                 )
             }
+            runHealthCheckInternal()
         }
     }
 
     fun toggleEventEnabled(eventType: VedicAlertEventType, enabled: Boolean) {
         viewModelScope.launch {
             notificationStudioRepository.setEventEnabled(eventType, enabled)
+            syncQuickPrefsFromRules()
             rescheduleInternal(silent = true)
         }
     }
@@ -209,6 +258,7 @@ class NotificationStudioViewModel @Inject constructor(
         viewModelScope.launch {
             stopAudioPreview()
             notificationStudioRepository.saveRule(rule)
+            syncQuickPrefsFromRules()
             localState.update { it.copy(editingRule = null) }
             rescheduleInternal(silent = false)
         }
@@ -222,6 +272,24 @@ class NotificationStudioViewModel @Inject constructor(
                 alertEnginePort.fireTestAlert(rule, lang)
             }
             localState.update { it.copy(currentlyPlayingKey = null) }
+        }
+    }
+
+    fun runSampleHealthTestAlert() {
+        val sampleRule = uiState.value.rules.firstOrNull { it.isEnabled }
+            ?: VedicAlertEventType.HORA_SUB_TATTVA.defaultRule()
+        testRule(sampleRule)
+    }
+
+    fun runHealthCheck() {
+        viewModelScope.launch {
+            localState.update {
+                it.copy(
+                    hasNotificationPermission = alertEnginePort.hasNotificationPermission(),
+                    canScheduleExactAlarms = alertEnginePort.canScheduleExactAlarms()
+                )
+            }
+            runHealthCheckInternal()
         }
     }
 
@@ -369,12 +437,38 @@ class NotificationStudioViewModel @Inject constructor(
     fun resetNotificationDefaults() {
         viewModelScope.launch {
             notificationStudioRepository.resetNotificationDefaults()
+            syncQuickPrefsFromRules()
             rescheduleInternal(silent = false)
         }
     }
 
     fun clearStatusMessage() {
         localState.update { it.copy(statusMessage = null) }
+    }
+
+    private suspend fun syncQuickPrefsFromRules() {
+        val rules = runCatching { notificationStudioRepository.getAllRules() }.getOrDefault(emptyList())
+        if (rules.isEmpty()) return
+        val byType = rules.associateBy { it.eventType }
+        preferencesRepository.updateNotificationSettings(
+            notifySunrise = byType[VedicAlertEventType.SUNRISE]?.isEnabled,
+            notifySunset = byType[VedicAlertEventType.SUNSET]?.isEnabled,
+            notifyTithiChange = byType[VedicAlertEventType.TITHI_CHANGE]?.isEnabled,
+            notifyNakshatraChange = byType[VedicAlertEventType.NAKSHATRA_CHANGE]?.isEnabled,
+            notifyVratReminders = if (byType.containsKey(VedicAlertEventType.VRAT_OBSERVANCE) ||
+                byType.containsKey(VedicAlertEventType.MAJOR_FESTIVAL)
+            ) {
+                (byType[VedicAlertEventType.VRAT_OBSERVANCE]?.isEnabled == true) ||
+                    (byType[VedicAlertEventType.MAJOR_FESTIVAL]?.isEnabled == true)
+            } else null
+        )
+        if (byType.containsKey(VedicAlertEventType.AGNIHOTRA_SUNRISE) ||
+            byType.containsKey(VedicAlertEventType.AGNIHOTRA_SUNSET)
+        ) {
+            val agniEnabled = (byType[VedicAlertEventType.AGNIHOTRA_SUNRISE]?.isEnabled == true) ||
+                (byType[VedicAlertEventType.AGNIHOTRA_SUNSET]?.isEnabled == true)
+            preferencesRepository.setAgnihotraAlertsEnabled(agniEnabled)
+        }
     }
 
     private suspend fun rescheduleInternal(silent: Boolean) {
@@ -389,6 +483,18 @@ class NotificationStudioViewModel @Inject constructor(
             "$count upcoming Vedic alerts scheduled"
         }
         localState.update { it.copy(isRescheduling = false, statusMessage = msg) }
+        runHealthCheckInternal()
+    }
+
+    private suspend fun runHealthCheckInternal() {
+        localState.update { it.copy(isRunningHealthCheck = true) }
+        val report = runCatching { alertEnginePort.runHealthCheck() }.getOrNull()
+        localState.update {
+            it.copy(
+                healthReport = report ?: it.healthReport,
+                isRunningHealthCheck = false
+            )
+        }
     }
 
     override fun onCleared() {

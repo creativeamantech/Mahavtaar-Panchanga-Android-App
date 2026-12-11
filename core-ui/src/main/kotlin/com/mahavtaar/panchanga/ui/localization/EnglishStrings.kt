@@ -390,4 +390,9 @@ object EnglishStrings : PanchangaStrings {
     override val notifRunningNowTitle = "Permanent Running Now Notification"
     override val notifRunningNowSubtitle = "Pin active Hora, Tattva, Nadi & Tithi in the notification panel with a soft chime when Tattva changes"
     override val notifRunningNowTurnOffAction = "Turn Off"
+    override val notifHealthCheckTitle = "Notification Health Check"
+    override val notifHealthCheckRunButton = "Run Check"
+    override val notifHealthStatusReady = "All Ready"
+    override val notifHealthStatusWarning = "Advisory"
+    override val notifHealthStatusBlocked = "Action Needed"
 }

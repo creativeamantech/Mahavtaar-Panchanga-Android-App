@@ -31,11 +31,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -78,12 +83,14 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mahavtaar.panchanga.domain.model.AppFeatureKey
+import com.mahavtaar.panchanga.domain.model.AppLanguage
 import com.mahavtaar.panchanga.domain.model.AppPageKey
 import com.mahavtaar.panchanga.domain.model.BirthGender
 import com.mahavtaar.panchanga.domain.model.CityLocation
 import com.mahavtaar.panchanga.domain.model.KundliBirthInput
 import com.mahavtaar.panchanga.domain.model.SavedKundliChart
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
+import com.mahavtaar.panchanga.ui.components.CompactDateSwitcherBar
 import com.mahavtaar.panchanga.ui.components.ErrorStateCard
 import com.mahavtaar.panchanga.ui.components.LanguageTogglePill
 import com.mahavtaar.panchanga.ui.components.LoadingStateBox
@@ -137,7 +144,8 @@ fun KundliScreen(
         }
     }
 
-    val tabs = remember(canKundliPage, canGunaMilan, canAdvancedTabs, strings, ext) {
+    val isHi = LocalAppLanguage.current == AppLanguage.HINDI
+    val tabs = remember(canKundliPage, canGunaMilan, canAdvancedTabs, strings, ext, isHi) {
         if (!canKundliPage && canGunaMilan) {
             listOf(KundliTab.GUNA_MILAN to strings.tabGunaMilan)
         } else {
@@ -154,6 +162,7 @@ fun KundliScreen(
                 }
                 add(KundliTab.YOGAS to strings.doshaAndYogaTitle)
                 add(KundliTab.GOCHAR to strings.tabGochar)
+                add(KundliTab.REMEDIES_CLASSICAL to if (isHi) "पाराशरी शांति व दोष" else "BPHS Remedies")
                 add(KundliTab.AUDIT_EXPORT to ext.tabAuditExport)
                 if (canGunaMilan) {
                     add(KundliTab.GUNA_MILAN to strings.tabGunaMilan)
@@ -173,6 +182,50 @@ fun KundliScreen(
                     }
                 },
                 actions = {
+                    if (canKundliPage) {
+                        IconButton(
+                            onClick = { viewModel.setShowBphsGlossary(true) },
+                            modifier = Modifier.testTag("kundli_bphs_glossary_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Info,
+                                contentDescription = if (isHi) "बृहत् पाराशर शास्त्र कोष" else "BPHS Classical Glossary",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (canGunaMilan) {
+                            IconButton(
+                                onClick = { viewModel.setShowKundliMilanStudio(true) },
+                                modifier = Modifier.testTag("kundli_bphs_milan_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Celebration,
+                                    contentDescription = if (isHi) "2-कुण्डली विवाह मिलान स्टूडियो" else "2-Chart Kundli Milan Studio",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { viewModel.setShowBtrStudio(true) },
+                            modifier = Modifier.testTag("kundli_btr_studio_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Schedule,
+                                contentDescription = if (isHi) "जन्म समय शुद्धि स्टूडियो" else "Birth Time Rectification Studio",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.setShowBphsSettings(true) },
+                            modifier = Modifier.testTag("kundli_bphs_settings_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Tune,
+                                contentDescription = if (isHi) "बृहत् पाराशर सेटिंग्स" else "BPHS Calculation Settings",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     if (canSaveImport && canKundliPage) {
                         IconButton(
                             onClick = { importJsonLauncher.launch(arrayOf("application/json", "text/*")) },
@@ -199,6 +252,20 @@ fun KundliScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                item(key = "kundli_date_switcher") {
+                    val isHi = LocalAppLanguage.current == AppLanguage.HINDI
+                    CompactDateSwitcherBar(
+                        selectedDate = state.selectedTransitDate,
+                        onPreviousDay = viewModel::onPreviousDay,
+                        onNextDay = viewModel::onNextDay,
+                        onSelectToday = viewModel::onSelectToday,
+                        onSelectDate = viewModel::onSelectDate,
+                        timezoneId = state.preferences.selectedLocation.timezone,
+                        contextLabel = if (isHi) "गोचर व पंचांग तिथि" else "Transit & Panchanga Date",
+                        tagPrefix = "kundli_date"
+                    )
+                }
+
                 if (state.selectedTab != KundliTab.GUNA_MILAN) {
                     item(key = "birth_profile") {
                         BirthProfileCard(
@@ -214,6 +281,10 @@ fun KundliScreen(
                             onSaveProfile = viewModel::saveCurrentProfile,
                             onLoadChart = viewModel::loadSavedChart,
                             onDeleteChart = viewModel::deleteSavedChart,
+                            onToggleDefaultChart = { chartId ->
+                                val curDefault = state.preferences.defaultKundliChartId
+                                viewModel.setDefaultKundliChart(if (curDefault == chartId) null else chartId)
+                            },
                             onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/*")) },
                             onCompute = {
                                 editorExpanded = false
@@ -243,7 +314,8 @@ fun KundliScreen(
                     item(key = "guna_milan_section") {
                         GunaMilanSection(
                             state = state,
-                            onUpdate = viewModel::updateGunaMilan
+                            onUpdate = viewModel::updateGunaMilan,
+                            onOpenKundliMilanStudio = { viewModel.setShowKundliMilanStudio(true) }
                         )
                     }
                 } else {
@@ -256,15 +328,43 @@ fun KundliScreen(
                             val rep = state.report!!
                             when (state.selectedTab) {
                                 KundliTab.CHARTS -> item(key = "charts") {
-                                    KundliChartsSection(rep, state.chartStyle, viewModel::setChartStyle)
+                                    KundliChartsSection(
+                                        report = rep,
+                                        chartStyle = state.chartStyle,
+                                        transitDate = state.selectedTransitDate,
+                                        onStyleChange = viewModel::setChartStyle,
+                                        sudarshanaOverride = state.sudarshanaOverride,
+                                        sudarshanaVerdictsOverride = state.sudarshanaVerdictsOverride,
+                                        sudarshanaSelectedHouse = state.sudarshanaSelectedHouse,
+                                        sudarshanaDateLabel = (state.sudarshanaTargetDate ?: state.selectedTransitDate).toString(),
+                                        onStepSudarshana = viewModel::stepSudarshana,
+                                        onResetSudarshanaDate = viewModel::resetSudarshanaDate,
+                                        onSelectSudarshanaHouse = viewModel::selectSudarshanaHouse
+                                    )
                                 }
-                                KundliTab.PLANETS -> item(key = "planets") { KundliPlanetsSection(rep) }
-                                KundliTab.DASHA -> item(key = "dasha") { KundliDashaSection(rep) }
+                                KundliTab.PLANETS -> item(key = "planets") { KundliBphsPlanetsSection(rep) }
+                                KundliTab.DASHA -> item(key = "dasha") {
+                                    KundliDashaSection(
+                                        report = rep,
+                                        expandedSubLevels = state.expandedSubLevels,
+                                        selectedDetailedPair = state.selectedDetailedPair,
+                                        onToggleSubLevel = viewModel::toggleVimshottariSubLevel,
+                                        onInspectPair = viewModel::inspectDetailedDashaPair
+                                    )
+                                }
                                 KundliTab.VARGAS -> item(key = "vargas") {
                                     KundliVargasSection(rep, state.selectedVargaCode, state.chartStyle, viewModel::selectVarga)
                                 }
                                 KundliTab.SHADBALA -> item(key = "shadbala") { KundliShadbalaSection(rep) }
-                                KundliTab.ASHTAKAVARGA -> item(key = "av") { KundliAshtakavargaSection(rep) }
+                                KundliTab.ASHTAKAVARGA -> item(key = "av") {
+                                    KundliAshtakavargaSection(
+                                        report = rep,
+                                        monthlyKakshyaCalendar = state.monthlyKakshyaCalendar,
+                                        kakshyaCalendarYear = state.kakshyaCalendarYear,
+                                        kakshyaCalendarMonth = state.kakshyaCalendarMonth,
+                                        onStepKakshyaCalendarMonth = viewModel::stepKakshyaCalendarMonth
+                                    )
+                                }
                                 KundliTab.KP -> item(key = "kp") { KundliKpSection(rep) }
                                 KundliTab.JAIMINI -> item(key = "jaimini") { KundliJaiminiSection(rep) }
                                 KundliTab.YOGAS -> item(key = "yogas") { KundliYogasSection(rep) }
@@ -275,6 +375,17 @@ fun KundliScreen(
                                         gocharReport = state.customGocharReport,
                                         onSelectDate = viewModel::updateGocharDate,
                                         onResetToday = viewModel::resetGocharToday
+                                    )
+                                }
+                                KundliTab.REMEDIES_CLASSICAL -> item(key = "remedies_classical") {
+                                    KundliClassicalRemediesSection(
+                                        report = rep,
+                                        nashtaJatakaResult = state.nashtaJatakaResult,
+                                        birthCircumstances = state.birthCircumstances,
+                                        shantiVidhiProtocols = state.shantiVidhiProtocolsOverride,
+                                        onUpdateCircumstances = viewModel::updateBirthCircumstances,
+                                        onRunInteractiveNashtaJataka = viewModel::runInteractiveNashtaJataka,
+                                        onRunNashtaJataka = viewModel::runNashtaJataka
                                     )
                                 }
                                 KundliTab.AUDIT_EXPORT -> item(key = "audit") {
@@ -293,6 +404,50 @@ fun KundliScreen(
                 item { Spacer(modifier = Modifier.height(16.dp)) }
             }
         }
+    }
+
+    if (state.showBphsSettings) {
+        BphsCalculationSettingsDialog(
+            config = state.bphsConfig,
+            onUpdate = viewModel::updateBphsConfig,
+            onDismiss = { viewModel.setShowBphsSettings(false) }
+        )
+    }
+
+    if (state.showBtrStudio) {
+        BtrRectificationStudioDialog(
+            offsetSeconds = state.btrOffsetSeconds,
+            lifeEventYear = state.btrLifeEventYear,
+            snapshot = state.btrSnapshot,
+            onStepOffset = viewModel::stepBtrOffset,
+            onLifeEventYearChange = viewModel::setBtrLifeEventYear,
+            onApply = viewModel::applyBtrTime,
+            onDismiss = { viewModel.setShowBtrStudio(false) }
+        )
+    }
+
+    if (state.showBphsGlossary) {
+        BphsGlossaryDialog(
+            entries = state.glossaryEntries,
+            report = state.report,
+            lang = LocalAppLanguage.current,
+            onDismiss = { viewModel.setShowBphsGlossary(false) }
+        )
+    }
+
+    if (state.showKundliMilanStudio) {
+        BphsKundliMilanStudioDialog(
+            savedCharts = state.savedCharts,
+            selectedGroomId = state.milanGroomChartId,
+            selectedBrideId = state.milanBrideChartId,
+            isComputing = state.isComputingMilan,
+            milanReport = state.bphsMilanReport,
+            lang = LocalAppLanguage.current,
+            onSelectGroom = viewModel::selectMilanGroom,
+            onSelectBride = viewModel::selectMilanBride,
+            onRunMatch = viewModel::computeBphsKundliMilan,
+            onDismiss = { viewModel.setShowKundliMilanStudio(false) }
+        )
     }
 
     if (showCityPicker) {
@@ -327,6 +482,7 @@ private fun BirthProfileCard(
     onSaveProfile: () -> Unit,
     onLoadChart: (SavedKundliChart) -> Unit,
     onDeleteChart: (Long) -> Unit,
+    onToggleDefaultChart: (Long) -> Unit = {},
     onImportJson: () -> Unit,
     onCompute: () -> Unit
 ) {
@@ -457,9 +613,23 @@ private fun BirthProfileCard(
                         p.day == input.day && p.hour == input.hour && p.minute == input.minute
                     val lagnaShort = VedicLocalizer.rasiShortByZeroIndex(chart.lagnaSignIndex, lang)
                     val nakShort = VedicLocalizer.nakshatraNameByNumber(chart.moonNakshatraNumber, lang).take(8)
+                    val isDefaultForPanchanga = state.preferences.defaultKundliChartId == chart.id
                     InputChip(
                         selected = isSelected,
                         onClick = { onLoadChart(chart) },
+                        leadingIcon = {
+                            IconButton(
+                                onClick = { onToggleDefaultChart(chart.id) },
+                                modifier = Modifier.size(20.dp).testTag("kundli_default_chart_${chart.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = if (isHi) "दैनिक पंचांग से जोड़ें" else "Pin to Daily Panchanga",
+                                    tint = if (isDefaultForPanchanga) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        },
                         label = {
                             Text("${p.name} · ${p.location.name} ($lagnaShort · $nakShort)", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         },

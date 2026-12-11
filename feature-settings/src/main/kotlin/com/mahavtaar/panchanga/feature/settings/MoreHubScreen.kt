@@ -17,38 +17,47 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Stars
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,46 +70,36 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mahavtaar.panchanga.domain.model.AppFeatureKey
 import com.mahavtaar.panchanga.domain.model.AppLanguage
-import com.mahavtaar.panchanga.domain.model.AppPageKey
+import com.mahavtaar.panchanga.domain.model.AppToolAccent
+import com.mahavtaar.panchanga.domain.model.AppToolCatalog
+import com.mahavtaar.panchanga.domain.model.AppToolCategory
+import com.mahavtaar.panchanga.domain.model.AppToolDefinition
+import com.mahavtaar.panchanga.domain.model.CloudUser
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
+import com.mahavtaar.panchanga.ui.components.CompactDateSwitcherBar
 import com.mahavtaar.panchanga.ui.components.ConfirmActionDialog
-import com.mahavtaar.panchanga.ui.components.MahavtaarBrandLogo
-import com.mahavtaar.panchanga.ui.components.PanchangaCard
-import com.mahavtaar.panchanga.ui.components.ResponsiveChoiceGroup
+import com.mahavtaar.panchanga.ui.components.SacredSearchBarPill
 import com.mahavtaar.panchanga.ui.components.VedicGlossaryBottomSheet
 import com.mahavtaar.panchanga.ui.localization.LocalAppLanguage
 import com.mahavtaar.panchanga.ui.localization.LocalExtendedStrings
 import com.mahavtaar.panchanga.ui.localization.LocalStrings
-import com.mahavtaar.panchanga.ui.localization.VedicLocalizer
 import com.mahavtaar.panchanga.ui.theme.LocalVedicColors
-
-private enum class MoreCategory {
-    ADMIN,
-    DAILY_PRACTICE,
-    ASTROLOGY_CHARTS,
-    APP_PREFERENCES
-}
-
-private data class MoreHubEntry(
-    val id: String,
-    val category: MoreCategory,
-    val icon: ImageVector,
-    val title: String,
-    val subtitle: String,
-    val keywords: String,
-    val tag: String,
-    val accent: Color,
-    val onClick: () -> Unit
-)
+import java.time.LocalDate
 
 @Composable
 fun MoreHubScreen(
+    onOpenGlobalSearch: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
+    onOpenDailyPanchanga: () -> Unit = {},
+    onOpenHora: () -> Unit = {},
     onOpenTodaySchedule: () -> Unit,
+    onOpenAgnihotra: () -> Unit = {},
+    onOpenAgnihotraKnowledge: () -> Unit = onOpenAgnihotra,
     onOpenKundli: () -> Unit,
     onOpenGunaMilan: () -> Unit,
     onOpenNavagrahaMantras: () -> Unit,
@@ -108,6 +107,7 @@ fun MoreHubScreen(
     onOpenTattva: () -> Unit,
     onOpenAnnualFestivals: () -> Unit,
     onOpenSwaraYoga: () -> Unit,
+    onOpenSwaraCsvTable: () -> Unit = {},
     onOpenPlanetaryPositions: () -> Unit,
     onOpenLocations: () -> Unit,
     onOpenNotificationStudio: () -> Unit = {},
@@ -119,280 +119,137 @@ fun MoreHubScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val policy = LocalAccessPolicy.current
+    val lang = LocalAppLanguage.current
+    val isHi = lang == AppLanguage.HINDI
+
+    var showGlossary by remember { mutableStateOf(false) }
+    var showConfirmSignOut by remember { mutableStateOf(false) }
+
+    val visibleTools = remember(policy) { AppToolCatalog.visibleTools(policy) }
+
+    val openTool: (String) -> Unit = { toolId ->
+        when (toolId) {
+            "panchanga" -> onOpenDailyPanchanga()
+            "calendar" -> onOpenCalendar()
+            "hora" -> onOpenHora()
+            "schedule" -> onOpenTodaySchedule()
+            "agnihotra" -> onOpenAgnihotra()
+            "agnihotra_knowledge" -> onOpenAgnihotraKnowledge()
+            "swara" -> onOpenSwaraYoga()
+            "swara_csv" -> onOpenSwaraCsvTable()
+            "tattva" -> onOpenTattva()
+            "kundli" -> onOpenKundli()
+            "guna_milan" -> onOpenGunaMilan()
+            "planets" -> onOpenPlanetaryPositions()
+            "navtara" -> onOpenNavtara()
+            "mantras" -> onOpenNavagrahaMantras()
+            "festivals" -> onOpenAnnualFestivals()
+            "notif_studio" -> onOpenNotificationStudio()
+            "glossary" -> showGlossary = true
+            "locations" -> onOpenLocations()
+            "settings" -> onOpenSettings()
+            "profile" -> onOpenProfile()
+            "about" -> onOpenAbout()
+            "admin_panel" -> onOpenAdminPanel()
+        }
+    }
+
+    ExploreHubContent(
+        visibleTools = visibleTools,
+        pinnedToolIds = state.preferences.pinnedHomeModules,
+        currentCityName = state.preferences.selectedLocation.name,
+        timezoneId = state.preferences.selectedLocation.timezone,
+        selectedDate = state.selectedDate,
+        activeAlertCount = state.activeAlertCount,
+        cloudUser = state.cloudUser,
+        isAdmin = policy.isAdmin,
+        onPreviousDay = viewModel::onPreviousDay,
+        onNextDay = viewModel::onNextDay,
+        onSelectToday = viewModel::onSelectToday,
+        onSelectDate = viewModel::onSelectDate,
+        onOpenGlobalSearch = onOpenGlobalSearch,
+        onToggleLanguage = viewModel::toggleLanguage,
+        onOpenTool = openTool,
+        onTogglePin = viewModel::togglePinTool,
+        onOpenProfile = onOpenProfile,
+        onRequestSignOut = if (onSignOut != null) { { showConfirmSignOut = true } } else null
+    )
+
+    if (showGlossary) {
+        VedicGlossaryBottomSheet(
+            initialQuery = "",
+            onDismiss = { showGlossary = false }
+        )
+    }
+
+    if (showConfirmSignOut && onSignOut != null) {
+        ConfirmActionDialog(
+            title = if (isHi) "साइन आउट करें?" else "Sign out?",
+            message = if (isHi) {
+                "क्या आप वाकई इस खाते से साइन आउट करना चाहते हैं? आपका डेटा सुरक्षित रहेगा।"
+            } else {
+                "Sign out of your account on this device? Your saved data stays backed up."
+            },
+            confirmLabel = if (isHi) "साइन आउट" else "Sign out",
+            cancelLabel = if (isHi) "रद्द करें" else "Cancel",
+            isDestructive = true,
+            onConfirm = {
+                showConfirmSignOut = false
+                onSignOut()
+            },
+            onDismiss = { showConfirmSignOut = false }
+        )
+    }
+}
+
+@Composable
+internal fun ExploreHubContent(
+    visibleTools: List<AppToolDefinition>,
+    pinnedToolIds: List<String>,
+    currentCityName: String,
+    timezoneId: String = "Asia/Kolkata",
+    selectedDate: LocalDate = LocalDate.now(),
+    activeAlertCount: Int,
+    cloudUser: CloudUser?,
+    isAdmin: Boolean,
+    onPreviousDay: () -> Unit = {},
+    onNextDay: () -> Unit = {},
+    onSelectToday: () -> Unit = {},
+    onSelectDate: (LocalDate) -> Unit = {},
+    onOpenGlobalSearch: () -> Unit,
+    onToggleLanguage: () -> Unit,
+    onOpenTool: (String) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onOpenProfile: () -> Unit,
+    onRequestSignOut: (() -> Unit)?
+) {
     val lang = LocalAppLanguage.current
     val isHi = lang == AppLanguage.HINDI
     val strings = LocalStrings.current
     val ext = LocalExtendedStrings.current
-    val policy = LocalAccessPolicy.current
     val vedic = LocalVedicColors.current
 
-    var showGlossary by remember { mutableStateOf(false) }
-    var showConfirmSignOut by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf<AppToolCategory?>(null) }
 
-    val allEntries = buildList {
-        if (policy.isAdmin) {
-            add(
-                MoreHubEntry(
-                    id = "dest_admin_panel",
-                    category = MoreCategory.ADMIN,
-                    icon = Icons.Rounded.AdminPanelSettings,
-                    title = ext.adminPanelTitle,
-                    subtitle = ext.adminPanelSubtitle,
-                    keywords = "admin access users rbac एडमिन",
-                    tag = "more_open_admin_panel",
-                    accent = vedic.petalPlum,
-                    onClick = onOpenAdminPanel
-                )
-            )
-        }
-        // 1. Daily Practice
-        if (policy.canAccessPage(AppPageKey.TODAY_SCHEDULE)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_schedule",
-                    category = MoreCategory.DAILY_PRACTICE,
-                    icon = Icons.Rounded.Timeline,
-                    title = strings.moreScheduleTitle,
-                    subtitle = strings.moreScheduleSubtitle,
-                    keywords = "schedule choghadiya rahu kalam timeline muhurta चौघड़िया राहु काल समय",
-                    tag = "more_open_schedule",
-                    accent = vedic.petalSaffron,
-                    onClick = onOpenTodaySchedule
-                )
-            )
-        }
-        if (policy.canAccessPage(AppPageKey.SWARA_YOGA)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_swara",
-                    category = MoreCategory.DAILY_PRACTICE,
-                    icon = Icons.Rounded.Air,
-                    title = strings.moreSwaraTitle,
-                    subtitle = strings.moreSwaraSubtitle,
-                    keywords = "swara yoga shiva swarodaya nadi ida pingala sushumna स्वर नाड़ी इड़ा पिंगला",
-                    tag = "more_open_swara",
-                    accent = vedic.petalAzure,
-                    onClick = onOpenSwaraYoga
-                )
-            )
-        }
-        if (policy.canAccessPage(AppPageKey.TATTVA)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_tattva",
-                    category = MoreCategory.DAILY_PRACTICE,
-                    icon = Icons.Rounded.Spa,
-                    title = strings.moreTattvaTitle,
-                    subtitle = strings.moreTattvaSubtitle,
-                    keywords = "tattva pancha prithvi jala agni vayu akasha तत्व पंचतत्व",
-                    tag = "more_open_tattva",
-                    accent = vedic.petalEmerald,
-                    onClick = onOpenTattva
-                )
-            )
-        }
-        if (policy.canAccessPage(AppPageKey.NAVTATA)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_navtara",
-                    category = MoreCategory.DAILY_PRACTICE,
-                    icon = Icons.Rounded.Stars,
-                    title = strings.moreNavtaraTitle,
-                    subtitle = strings.moreNavtaraSubtitle,
-                    keywords = "navtara tara bala nakshatra नवतारा तारा बल नक्षत्र",
-                    tag = "more_open_navtara",
-                    accent = vedic.petalAzure,
-                    onClick = onOpenNavtara
-                )
-            )
-        }
-        if (policy.canAccessPage(AppPageKey.ANNUAL_FESTIVALS)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_festivals",
-                    category = MoreCategory.DAILY_PRACTICE,
-                    icon = Icons.Rounded.Celebration,
-                    title = strings.moreFestivalsTitle,
-                    subtitle = strings.moreFestivalsSubtitle,
-                    keywords = "festivals vrat ekadashi pradosh sankashti पर्व व्रत एकादशी प्रदोष त्योहार",
-                    tag = "more_open_festivals",
-                    accent = vedic.petalSaffron,
-                    onClick = onOpenAnnualFestivals
-                )
-            )
-        }
-
-        // 2. Astrology & Charts
-        if (policy.canAccessPage(AppPageKey.KUNDLI)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_kundli",
-                    category = MoreCategory.ASTROLOGY_CHARTS,
-                    icon = Icons.Rounded.GridView,
-                    title = strings.moreKundliTitle,
-                    subtitle = strings.moreKundliSubtitle,
-                    keywords = "kundli janma lagna dasha horoscope chart कुंडली जन्म लग्न दशा",
-                    tag = "more_open_kundli",
-                    accent = vedic.petalPlum,
-                    onClick = onOpenKundli
-                )
-            )
-        }
-        if (policy.canAccessPage(AppPageKey.GUNA_MILAN)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_guna",
-                    category = MoreCategory.ASTROLOGY_CHARTS,
-                    icon = Icons.Rounded.Favorite,
-                    title = strings.moreGunaMilanTitle,
-                    subtitle = strings.moreGunaMilanSubtitle,
-                    keywords = "guna milan ashtakoota marriage compatibility matchmaking गुण मिलान विवाह",
-                    tag = "more_open_guna_milan",
-                    accent = vedic.petalPlum,
-                    onClick = onOpenGunaMilan
-                )
-            )
-        }
-        if (policy.canAccessPage(AppPageKey.PLANETARY_POSITIONS)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_planets",
-                    category = MoreCategory.ASTROLOGY_CHARTS,
-                    icon = Icons.Rounded.Public,
-                    title = strings.morePlanetsTitle,
-                    subtitle = strings.morePlanetsSubtitle,
-                    keywords = "planets graha gochar transit ephemeris ग्रह गोचर",
-                    tag = "more_open_planets",
-                    accent = vedic.petalEmerald,
-                    onClick = onOpenPlanetaryPositions
-                )
-            )
-        }
-        if (policy.canAccessPage(AppPageKey.NAVAGRAHA_MANTRAS)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_mantras",
-                    category = MoreCategory.ASTROLOGY_CHARTS,
-                    icon = Icons.Rounded.SelfImprovement,
-                    title = strings.moreNavagrahaMantrasTitle,
-                    subtitle = strings.moreNavagrahaMantrasSubtitle,
-                    keywords = "navagraha mantra japa remedies stotra नवग्रह मंत्र जप उपाय",
-                    tag = "more_open_mantras",
-                    accent = vedic.petalSaffron,
-                    onClick = onOpenNavagrahaMantras
-                )
-            )
-        }
-
-        // 3. App & Preferences
-        if (policy.hasFeature(AppFeatureKey.NOTIFICATIONS_STUDIO)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_notification_studio",
-                    category = MoreCategory.APP_PREFERENCES,
-                    icon = Icons.Rounded.NotificationsActive,
-                    title = strings.moreNotificationStudioTitle,
-                    subtitle = strings.moreNotificationStudioSubtitle,
-                    keywords = "alerts notifications dnd quiet hours voice chime alarm अलर्ट सूचना ध्वनि क्वाइट",
-                    tag = "more_open_notification_studio",
-                    accent = vedic.petalPlum,
-                    onClick = onOpenNotificationStudio
-                )
-            )
-        }
-        if (policy.canAccessPage(AppPageKey.LOCATIONS)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_locations",
-                    category = MoreCategory.APP_PREFERENCES,
-                    icon = Icons.Rounded.LocationOn,
-                    title = strings.moreLocationsTitle,
-                    subtitle = "${strings.currentLocationPrefix}: ${state.preferences.selectedLocation.name} (${state.preferences.selectedLocation.timezone})",
-                    keywords = "location city gps timezone coordinates स्थान शहर जीपीएस",
-                    tag = "more_open_locations",
-                    accent = vedic.petalEmerald,
-                    onClick = onOpenLocations
-                )
-            )
-        }
-        if (policy.canAccessPage(AppPageKey.SETTINGS)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_settings",
-                    category = MoreCategory.APP_PREFERENCES,
-                    icon = Icons.Rounded.Tune,
-                    title = strings.moreSettingsTitle,
-                    subtitle = strings.moreSettingsSubtitle,
-                    keywords = "settings theme language ayanamsha backup dnd quiet setup सेटिंग्स भाषा थीम बैकअप",
-                    tag = "more_open_settings",
-                    accent = vedic.petalAzure,
-                    onClick = onOpenSettings
-                )
-            )
-        }
-        if (policy.hasFeature(AppFeatureKey.GLOSSARY_DICTIONARY)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_glossary",
-                    category = MoreCategory.APP_PREFERENCES,
-                    icon = Icons.Rounded.MenuBook,
-                    title = ext.vedicGlossaryTitle,
-                    subtitle = ext.vedicGlossarySubtitle,
-                    keywords = "glossary dictionary meaning terms help शब्दकोश अर्थ जानकारी",
-                    tag = "more_open_glossary",
-                    accent = vedic.petalAzure,
-                    onClick = { showGlossary = true }
-                )
-            )
-        }
-        if (policy.canAccessPage(AppPageKey.ABOUT)) {
-            add(
-                MoreHubEntry(
-                    id = "dest_about",
-                    category = MoreCategory.APP_PREFERENCES,
-                    icon = Icons.Rounded.Info,
-                    title = strings.moreAboutTitle,
-                    subtitle = strings.moreAboutSubtitle,
-                    keywords = "about version info app बारे में जानकारी",
-                    tag = "more_open_about",
-                    accent = vedic.petalSaffron,
-                    onClick = onOpenAbout
-                )
-            )
-        }
+    val availableCategories = remember(visibleTools) {
+        AppToolCategory.entries.filter { cat -> visibleTools.any { it.category == cat } }
     }
 
-    val normalizedQuery = searchQuery.trim().lowercase()
-    val filteredEntries = remember(allEntries, normalizedQuery) {
-        if (normalizedQuery.isEmpty()) allEntries
-        else allEntries.filter { entry ->
-            entry.title.lowercase().contains(normalizedQuery) ||
-                entry.subtitle.lowercase().contains(normalizedQuery) ||
-                entry.keywords.lowercase().contains(normalizedQuery)
-        }
-    }
-    val groupedEntries = remember(filteredEntries) {
-        filteredEntries.groupBy { it.category }
+    val pinnedTools = remember(visibleTools, pinnedToolIds) {
+        val byId = visibleTools.associateBy { it.id }
+        pinnedToolIds.mapNotNull { byId[it] }
     }
 
-    if (showConfirmSignOut) {
-        ConfirmActionDialog(
-            title = if (isHi) "साइन आउट करें?" else "Sign Out?",
-            message = if (isHi) {
-                "क्या आप अपने खाते से साइन आउट करना चाहते हैं? आपकी सहेजी गई सेटिंग्स सुरक्षित रहेंगी।"
-            } else {
-                "Are you sure you want to sign out? Your saved preferences stay safely backed up."
-            },
-            confirmLabel = ext.signOutButton,
-            cancelLabel = strings.cancel,
-            isDestructive = true,
-            onConfirm = {
-                showConfirmSignOut = false
-                onSignOut?.invoke() ?: viewModel.signOut()
-            },
-            onDismiss = { showConfirmSignOut = false }
-        )
+    val groupedCategories = remember(visibleTools, selectedCategory) {
+        val categoriesToDisplay = if (selectedCategory != null) {
+            listOfNotNull(selectedCategory.takeIf { cat -> visibleTools.any { it.category == cat } })
+        } else {
+            AppToolCategory.entries.filter { cat -> visibleTools.any { it.category == cat } }
+        }
+        categoriesToDisplay.map { cat ->
+            cat to visibleTools.filter { it.category == cat }
+        }
     }
 
     Box(
@@ -406,281 +263,498 @@ fun MoreHubScreen(
                 .fillMaxSize()
                 .widthIn(max = 720.dp)
                 .testTag("more_hub_list"),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            item(key = "header") {
+            item(key = "explore_date_switcher") {
+                CompactDateSwitcherBar(
+                    selectedDate = selectedDate,
+                    onPreviousDay = onPreviousDay,
+                    onNextDay = onNextDay,
+                    onSelectToday = onSelectToday,
+                    onSelectDate = onSelectDate,
+                    timezoneId = timezoneId,
+                    tagPrefix = "explore_date"
+                )
+            }
+
+            item(key = "explore_header") {
                 Row(
-                    modifier = Modifier.padding(vertical = 4.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    MahavtaarBrandLogo(size = 46.dp)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(strings.exploreAndConfigure, style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            text = "${state.preferences.selectedLocation.name} · ${VedicLocalizer.ayanamshaLabel(state.preferences.ayanamsha, lang)}",
+                            text = if (isHi) "खोजें" else "Explore",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = if (isHi) {
+                                "$currentCityName • सभी वैदिक उपकरण और सेटिंग्स"
+                            } else {
+                                "$currentCityName • All Vedic tools, timings & settings"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = onToggleLanguage,
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("explore_lang_toggle")
+                        ) {
+                            Text(
+                                text = if (isHi) "EN" else "हिं",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = onOpenProfile,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("explore_profile_avatar")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                val initials = (cloudUser?.displayName ?: cloudUser?.email ?: "U")
+                                    .trim()
+                                    .take(1)
+                                    .uppercase()
+                                Text(
+                                    text = initials,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "explore_global_search") {
+                SacredSearchBarPill(
+                    placeholder = if (isHi) {
+                        "टूल, मुहूर्त, स्वर CSV, अलर्ट या सेटिंग खोजें…"
+                    } else {
+                        "Search tools, Rahu Kala, Swara CSV, alerts…"
+                    },
+                    onClick = onOpenGlobalSearch,
+                    testTag = "explore_global_search_pill"
+                )
+            }
+
+            item(key = "explore_category_chips") {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item(key = "cat_all") {
+                        FilterChip(
+                            selected = selectedCategory == null,
+                            onClick = { selectedCategory = null },
+                            label = {
+                                Text(
+                                    text = if (isHi) "सभी (${visibleTools.size})" else "All (${visibleTools.size})",
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier.testTag("explore_cat_all")
+                        )
+                    }
+                    items(availableCategories, key = { it.name }) { cat ->
+                        val count = visibleTools.count { it.category == cat }
+                        FilterChip(
+                            selected = selectedCategory == cat,
+                            onClick = {
+                                selectedCategory = if (selectedCategory == cat) null else cat
+                            },
+                            label = {
+                                Text(
+                                    text = "${if (isHi) cat.titleHi else cat.titleEn} ($count)",
+                                    maxLines = 1
+                                )
+                            },
+                            modifier = Modifier.testTag("explore_cat_${cat.name.lowercase()}")
                         )
                     }
                 }
             }
 
-            // Search bar across all More Hub tools & settings
-            item(key = "more_search_bar") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            if (isHi) "टूल या सेटिंग खोजें (जैसे कुंडली, स्वर, तत्व, अलर्ट)..."
-                            else "Search tools & settings (Kundli, Swara, Tattva, Alerts)..."
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    trailingIcon = if (searchQuery.isNotEmpty()) {
-                        {
-                            IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier.testTag("more_search_clear")
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = if (isHi) "साफ़ करें" else "Clear search")
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("more_search_input")
-                )
-            }
-
-            if (normalizedQuery.isEmpty()) {
-                item(key = "google_profile_card") {
-                    val user = state.cloudUser
-                    val displayName = user?.displayName?.takeIf { it.isNotBlank() }
-                        ?: user?.email?.substringBefore("@")
-                        ?: ext.profileTitle
-                    val initials = displayName.split(" ")
-                        .filter { it.isNotBlank() }
-                        .take(2)
-                        .joinToString("") { it.first().uppercaseChar().toString() }
-                        .ifBlank { "ॐ" }
-                    Surface(
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(MaterialTheme.shapes.large)
-                            .clickable(onClick = onOpenProfile)
-                            .testTag("more_profile_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+            if (selectedCategory == null && pinnedTools.isNotEmpty()) {
+                item(key = "explore_pinned_section") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isHi) "पिन किए गए पसंदीदा" else "Pinned Favorites",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                            Text(
+                                text = if (isHi) "आज टैब से सिंक" else "Synced with Today",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(pinnedTools, key = { "pinned_${it.id}" }) { tool ->
+                                val accentColor = resolveExploreAccent(tool.accent, vedic)
                                 Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.size(44.dp)
+                                    onClick = { onOpenTool(tool.id) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.30f)),
+                                    modifier = Modifier
+                                        .width(126.dp)
+                                        .testTag("explore_pinned_${tool.id}")
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(accentColor.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = exploreIconForTool(tool.id),
+                                                contentDescription = null,
+                                                tint = accentColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                         Text(
-                                            text = initials,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
+                                            text = if (isHi) tool.titleHi else tool.titleEn,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = displayName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = user?.email ?: if (isHi) "प्रोफ़ाइल और क्लाउड बैकअप खोलें" else "Open Profile & Cloud Backup",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Icon(Icons.Rounded.ChevronRight, contentDescription = ext.profileTitle)
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = onOpenProfile,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("more_open_profile_button")
-                                ) {
-                                    Text(ext.profileTitle)
-                                }
-                                OutlinedButton(
-                                    onClick = { showConfirmSignOut = true },
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("more_logout_button")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(ext.signOutButton)
-                                }
                             }
                         }
                     }
                 }
-
-                // Large-font-safe bilingual switcher
-                item(key = "quick_language") {
-                    ResponsiveChoiceGroup(
-                        options = AppLanguage.entries,
-                        selected = state.preferences.language,
-                        labelFor = { it.nativeLabel },
-                        tagFor = { "more_lang_${it.code}" },
-                        onSelect = viewModel::setLanguage
-                    )
-                }
             }
 
-            if (filteredEntries.isEmpty()) {
-                item(key = "more_empty_search") {
-                    PanchangaCard {
-                        Text(
-                            text = if (isHi) {
-                                "\"$searchQuery\" के लिए कोई टूल या सेटिंग नहीं मिली।"
-                            } else {
-                                "No tools or settings match \"$searchQuery\"."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+            groupedCategories.forEach { (category, toolsInCategory) ->
+                item(key = "cat_header_${category.name}") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = (if (isHi) category.titleHi else category.titleEn).uppercase(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "${toolsInCategory.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        HorizontalDivider(
+                            thickness = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                         )
                     }
                 }
-            } else {
-                val categoryOrder = listOf(
-                    MoreCategory.ADMIN,
-                    MoreCategory.DAILY_PRACTICE,
-                    MoreCategory.ASTROLOGY_CHARTS,
-                    MoreCategory.APP_PREFERENCES
-                )
-                categoryOrder.forEach { category ->
-                    val entries = groupedEntries[category].orEmpty()
-                    if (entries.isNotEmpty()) {
-                        item(key = "sec_${category.name}") {
-                            MoreSectionLabel(
-                                title = when (category) {
-                                    MoreCategory.ADMIN -> ext.adminRoleAdmin
-                                    MoreCategory.DAILY_PRACTICE -> if (isHi) "दैनिक साधना व समय" else "Daily Practice & Timing"
-                                    MoreCategory.ASTROLOGY_CHARTS -> if (isHi) "ज्योतिष व कुंडली" else "Astrology & Charts"
-                                    MoreCategory.APP_PREFERENCES -> if (isHi) "ऐप और प्राथमिकताएँ" else "App & Preferences"
+
+                item(key = "cat_group_${category.name}") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
+                            toolsInCategory.forEachIndexed { idx, tool ->
+                                val isPinned = tool.id in pinnedToolIds
+                                val subtitle = when (tool.id) {
+                                    "locations" -> "${strings.currentLocationPrefix}: $currentCityName"
+                                    "notif_studio" -> if (isHi) {
+                                        "$activeAlertCount सक्रिय अलर्ट • आवाज़ और शेड्यूल"
+                                    } else {
+                                        "$activeAlertCount active alerts • Voice & schedules"
+                                    }
+                                    "admin_panel" -> ext.adminPanelSubtitle
+                                    else -> if (isHi) tool.subtitleHi else tool.subtitleEn
                                 }
-                            )
-                        }
-                        items(entries, key = { it.id }) { entry ->
-                            MoreDestinationCard(
-                                icon = entry.icon,
-                                title = entry.title,
-                                subtitle = entry.subtitle,
-                                tag = entry.tag,
-                                accent = entry.accent,
-                                onClick = entry.onClick
-                            )
+                                val badgeText = when (tool.id) {
+                                    "swara_csv" -> "CSV"
+                                    "swara_calendar_sync" -> "SYNC"
+                                    "notif_studio" -> if (activeAlertCount > 0) "$activeAlertCount" else null
+                                    "admin_panel" -> if (isAdmin) "ADMIN" else null
+                                    else -> null
+                                }
+                                ExploreToolRow(
+                                    tool = tool,
+                                    title = if (isHi) tool.titleHi else tool.titleEn,
+                                    subtitle = subtitle,
+                                    badgeText = badgeText,
+                                    accentColor = resolveExploreAccent(tool.accent, vedic),
+                                    isPinned = isPinned,
+                                    canPin = tool.isPinnable,
+                                    onClick = { onOpenTool(tool.id) },
+                                    onTogglePin = { onTogglePin(tool.id) },
+                                    isHi = isHi
+                                )
+                                if (idx < toolsInCategory.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = 0.6.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                        modifier = Modifier.padding(horizontal = 16.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            if (onRequestSignOut != null) {
+                item(key = "explore_account_footer") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = cloudUser?.displayName?.takeIf { it.isNotBlank() }
+                                        ?: (if (isHi) "खाता" else "Account"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = cloudUser?.email.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = onRequestSignOut,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                                modifier = Modifier.testTag("more_sign_out_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (isHi) "साइन आउट" else "Sign out")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "explore_bottom_spacer") {
+                Spacer(modifier = Modifier.height(20.dp))
+            }
         }
     }
-
-    if (showGlossary && policy.hasFeature(AppFeatureKey.GLOSSARY_DICTIONARY)) {
-        VedicGlossaryBottomSheet(onDismiss = { showGlossary = false })
-    }
 }
 
 @Composable
-private fun MoreSectionLabel(title: String) {
-    Row(
-        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp, start = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.AutoAwesome,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(14.dp)
-        )
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.SemiBold
-        )
-    }
-}
-
-@Composable
-private fun MoreDestinationCard(
-    icon: ImageVector,
+private fun ExploreToolRow(
+    tool: AppToolDefinition,
     title: String,
     subtitle: String,
-    tag: String,
-    accent: Color = MaterialTheme.colorScheme.primary,
-    onClick: () -> Unit
+    badgeText: String?,
+    accentColor: Color,
+    isPinned: Boolean,
+    canPin: Boolean,
+    onClick: () -> Unit,
+    onTogglePin: () -> Unit,
+    isHi: Boolean
 ) {
-    Surface(
+    val rowTag = when (tool.id) {
+        "notif_studio" -> "more_open_notification_studio"
+        else -> "more_open_${tool.id}"
+    }
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
             .clickable(onClick = onClick)
-            .testTag(tag),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            .padding(start = 14.dp, end = 6.dp, top = 11.dp, bottom = 11.dp)
+            .testTag(rowTag),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(accentColor.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accent.copy(alpha = 0.13f)),
-                contentAlignment = Alignment.Center
+            Icon(
+                imageVector = exploreIconForTool(tool.id),
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (badgeText != null) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = accentColor.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (canPin) {
+            IconButton(
+                onClick = onTogglePin,
+                modifier = Modifier.testTag("explore_pin_${tool.id}")
             ) {
                 Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = accent,
-                    modifier = Modifier.size(22.dp)
+                    imageVector = if (isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                    contentDescription = if (isPinned) {
+                        if (isHi) "पिन हटाएं" else "Unpin"
+                    } else {
+                        if (isHi) "पसंदीदा में पिन करें" else "Pin to favorites"
+                    },
+                    tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.size(19.dp)
                 )
             }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            modifier = Modifier.padding(end = 6.dp)
+        )
     }
+}
+
+private fun resolveExploreAccent(
+    accent: AppToolAccent,
+    vedic: com.mahavtaar.panchanga.ui.theme.ExtendedVedicColors
+): Color = when (accent) {
+    AppToolAccent.SAFFRON -> vedic.petalSaffron
+    AppToolAccent.AZURE -> vedic.petalAzure
+    AppToolAccent.EMERALD -> vedic.petalEmerald
+    AppToolAccent.PLUM -> vedic.petalPlum
+}
+
+private fun exploreIconForTool(toolId: String): ImageVector = when (toolId) {
+    "panchanga" -> Icons.Rounded.AutoAwesome
+    "calendar" -> Icons.Rounded.CalendarMonth
+    "hora" -> Icons.Rounded.Schedule
+    "schedule" -> Icons.Rounded.Timeline
+    "agnihotra" -> Icons.Rounded.LocalFireDepartment
+    "agnihotra_knowledge" -> Icons.Rounded.MenuBook
+    "swara" -> Icons.Rounded.Air
+    "swara_csv" -> Icons.Rounded.TableChart
+    "swara_calendar_sync" -> Icons.Rounded.EventAvailable
+    "tattva" -> Icons.Rounded.Spa
+    "kundli" -> Icons.Rounded.GridView
+    "guna_milan" -> Icons.Rounded.Favorite
+    "planets" -> Icons.Rounded.Public
+    "navtara" -> Icons.Rounded.Stars
+    "mantras" -> Icons.Rounded.SelfImprovement
+    "festivals" -> Icons.Rounded.Celebration
+    "notif_studio" -> Icons.Rounded.NotificationsActive
+    "glossary" -> Icons.Rounded.MenuBook
+    "locations" -> Icons.Rounded.LocationOn
+    "settings" -> Icons.Rounded.Tune
+    "profile" -> Icons.Rounded.Person
+    "about" -> Icons.Rounded.Info
+    "admin_panel" -> Icons.Rounded.AdminPanelSettings
+    else -> Icons.Rounded.AutoAwesome
 }

@@ -1,18 +1,25 @@
 package com.mahavtaar.panchanga
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -21,6 +28,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
@@ -32,7 +40,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.core.content.ContextCompat
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -57,22 +67,30 @@ import com.mahavtaar.panchanga.firebase.ResolvingAccessScreen
 import com.mahavtaar.panchanga.firebase.SessionDisplacedScreen
 import com.mahavtaar.panchanga.firebase.SuspendedAccessScreen
 import com.mahavtaar.panchanga.firebase.authStateFlow
+import com.mahavtaar.panchanga.domain.model.AppFeatureKey
 import com.mahavtaar.panchanga.domain.model.AppPageKey
 import com.mahavtaar.panchanga.feature.settings.QuickSetupScreen
+import com.mahavtaar.panchanga.navigation.GlobalSearchSheet
 import com.mahavtaar.panchanga.navigation.HomeRoute
 import com.mahavtaar.panchanga.navigation.HoraRoute
+import com.mahavtaar.panchanga.navigation.NavtaraRoute
+import com.mahavtaar.panchanga.navigation.NotificationStudioRoute
 import com.mahavtaar.panchanga.navigation.PanchangaNavHost
 import com.mahavtaar.panchanga.navigation.PanchangaRoute
 import com.mahavtaar.panchanga.navigation.SwaraYogaRoute
 import com.mahavtaar.panchanga.navigation.TattvaRoute
 import com.mahavtaar.panchanga.navigation.TodayScheduleRoute
 import com.mahavtaar.panchanga.navigation.isTopLevelRoute
+import com.mahavtaar.panchanga.navigation.navigateToCatalogTool
 import com.mahavtaar.panchanga.navigation.navigateTopLevel
 import com.mahavtaar.panchanga.navigation.visibleTopLevelTabs
+import com.mahavtaar.panchanga.notifications.LiveRunningNotificationManager
 import com.mahavtaar.panchanga.notifications.PanchangaNotificationScheduler
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
 import com.mahavtaar.panchanga.ui.access.ProvideAccessPolicy
+import com.mahavtaar.panchanga.ui.components.VedicGlossaryBottomSheet
 import com.mahavtaar.panchanga.ui.localization.AccessControlStrings
+import com.mahavtaar.panchanga.ui.localization.LocalAppLanguage
 import com.mahavtaar.panchanga.ui.localization.LocalExtendedStrings
 import com.mahavtaar.panchanga.ui.localization.LocalStrings
 import com.mahavtaar.panchanga.ui.theme.MahavtaarPanchangaTheme
@@ -93,6 +111,9 @@ class MainActivity : ComponentActivity() {
     lateinit var notificationScheduler: PanchangaNotificationScheduler
 
     @Inject
+    lateinit var liveRunningNotificationManager: LiveRunningNotificationManager
+
+    @Inject
     lateinit var firebaseAuth: FirebaseAuth
 
     @Inject
@@ -105,6 +126,7 @@ class MainActivity : ComponentActivity() {
     lateinit var userAccessCacheService: UserAccessCacheService
 
     private var pendingWidgetDestination by mutableStateOf<WidgetDeepLinkDestination?>(null)
+    private var pendingOpenNavtaraFeedback by mutableStateOf(false)
 
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -359,14 +381,22 @@ class MainActivity : ComponentActivity() {
                                     ProvideAccessPolicy(policy = currentGate.policy) {
                                         if (!prefs.hasCompletedOnboarding) {
                                             QuickSetupScreen(
-                                                onFinished = { notificationScheduler.rescheduleNow() }
+                                                onFinished = {
+                                                    notificationScheduler.rescheduleNow()
+                                                    liveRunningNotificationManager.syncAsync(allowChimeOnTattvaChange = false)
+                                                }
                                             )
                                         } else {
                                             PanchangaRootShell(
                                                 useNavigationRail = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact,
                                                 pendingWidgetDestination = pendingWidgetDestination,
                                                 onConsumeWidgetDestination = { pendingWidgetDestination = null },
-                                                onNotificationsChanged = { notificationScheduler.rescheduleNow() },
+                                                pendingOpenNavtaraFeedback = pendingOpenNavtaraFeedback,
+                                                onConsumeNavtaraFeedback = { pendingOpenNavtaraFeedback = false },
+                                                onNotificationsChanged = {
+                                                    notificationScheduler.rescheduleNow()
+                                                    liveRunningNotificationManager.syncAsync(allowChimeOnTattvaChange = false)
+                                                },
                                                 onSignOut = performSignOut
                                             )
                                         }
@@ -393,6 +423,10 @@ class MainActivity : ComponentActivity() {
             pendingWidgetDestination = parsed
             intent?.removeExtra(WidgetDeepLinkDestination.EXTRA_WIDGET_DESTINATION)
         }
+        if (intent?.getBooleanExtra(PanchangaNotificationScheduler.EXTRA_OPEN_NAVTATA_FEEDBACK, false) == true) {
+            pendingOpenNavtaraFeedback = true
+            intent.removeExtra(PanchangaNotificationScheduler.EXTRA_OPEN_NAVTATA_FEEDBACK)
+        }
     }
 }
 
@@ -408,7 +442,7 @@ internal fun resolveWidgetDestinationRoute(
     WidgetDeepLinkDestination.TATTVA ->
         if (policy.canAccessPage(AppPageKey.TATTVA)) TattvaRoute to false else HomeRoute to true
     WidgetDeepLinkDestination.SWARA ->
-        if (policy.canAccessPage(AppPageKey.SWARA_YOGA)) SwaraYogaRoute to false else HomeRoute to true
+        if (policy.canAccessPage(AppPageKey.SWARA_YOGA)) SwaraYogaRoute(openCsvTable = false) to false else HomeRoute to true
     WidgetDeepLinkDestination.SCHEDULE ->
         if (policy.canAccessPage(AppPageKey.TODAY_SCHEDULE)) TodayScheduleRoute to false else HomeRoute to true
 }
@@ -418,6 +452,8 @@ private fun PanchangaRootShell(
     useNavigationRail: Boolean,
     pendingWidgetDestination: WidgetDeepLinkDestination?,
     onConsumeWidgetDestination: () -> Unit,
+    pendingOpenNavtaraFeedback: Boolean,
+    onConsumeNavtaraFeedback: () -> Unit,
     onNotificationsChanged: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -426,9 +462,37 @@ private fun PanchangaRootShell(
     val currentDestination = backStackEntry?.destination
     val strings = LocalStrings.current
     val ext = LocalExtendedStrings.current
+    val lang = LocalAppLanguage.current
     val policy = LocalAccessPolicy.current
     val tabs = remember(policy) { visibleTopLevelTabs(policy) }
     val showTopLevelChrome = tabs.size > 1 && tabs.any { currentDestination.isTopLevelRoute(it.route) }
+    val context = LocalContext.current
+    var showGlobalSearch by remember { mutableStateOf(false) }
+    var showGlobalGlossary by remember { mutableStateOf(false) }
+    var didRequestNotificationPermission by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            onNotificationsChanged()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!didRequestNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            didRequestNotificationPermission = true
+            val hasPermission = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasPermission) {
+                runCatching {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+    }
 
     LaunchedEffect(pendingWidgetDestination, policy) {
         val target = pendingWidgetDestination ?: return@LaunchedEffect
@@ -441,6 +505,16 @@ private fun PanchangaRootShell(
             }
         }
         onConsumeWidgetDestination()
+    }
+
+    LaunchedEffect(pendingOpenNavtaraFeedback, policy) {
+        if (!pendingOpenNavtaraFeedback) return@LaunchedEffect
+        if (policy.canAccessPage(AppPageKey.NAVTATA)) {
+            navController.navigate(NavtaraRoute(openFeedbackPrompt = true)) {
+                launchSingleTop = true
+            }
+        }
+        onConsumeNavtaraFeedback()
     }
 
     if (useNavigationRail) {
@@ -457,12 +531,17 @@ private fun PanchangaRootShell(
                     NavigationRail(containerColor = MaterialTheme.colorScheme.surface) {
                         tabs.forEach { tab ->
                             val selected = currentDestination.isTopLevelRoute(tab.route)
-                            val label = tab.labelProvider(strings, ext)
+                            val label = tab.labelProvider(strings, ext, lang)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navController.navigateTopLevel(tab.route) },
-                                icon = { Icon(tab.icon, contentDescription = label) },
-                                label = { Text(label) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = label
+                                    )
+                                },
+                                label = { Text(label, maxLines = 1) },
                                 modifier = Modifier.testTag(tab.testTag)
                             )
                         }
@@ -471,6 +550,7 @@ private fun PanchangaRootShell(
                 PanchangaNavHost(
                     navController = navController,
                     onNotificationsChanged = onNotificationsChanged,
+                    onOpenGlobalSearch = { showGlobalSearch = true },
                     onSignOut = onSignOut,
                     modifier = Modifier.weight(1f)
                 )
@@ -482,17 +562,31 @@ private fun PanchangaRootShell(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 if (showTopLevelChrome) {
-                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                        tabs.forEach { tab ->
-                            val selected = currentDestination.isTopLevelRoute(tab.route)
-                            val label = tab.labelProvider(strings, ext)
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navController.navigateTopLevel(tab.route) },
-                                icon = { Icon(tab.icon, contentDescription = label) },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag(tab.testTag)
-                            )
+                    Column {
+                        HorizontalDivider(
+                            thickness = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        )
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp
+                        ) {
+                            tabs.forEach { tab ->
+                                val selected = currentDestination.isTopLevelRoute(tab.route)
+                                val label = tab.labelProvider(strings, ext, lang)
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navController.navigateTopLevel(tab.route) },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = label
+                                        )
+                                    },
+                                    label = { Text(label, maxLines = 1) },
+                                    modifier = Modifier.testTag(tab.testTag)
+                                )
+                            }
                         }
                     }
                 }
@@ -501,11 +595,42 @@ private fun PanchangaRootShell(
             PanchangaNavHost(
                 navController = navController,
                 onNotificationsChanged = onNotificationsChanged,
+                onOpenGlobalSearch = { showGlobalSearch = true },
                 onSignOut = onSignOut,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             )
         }
+    }
+
+    if (showGlobalSearch) {
+        GlobalSearchSheet(
+            onDismiss = { showGlobalSearch = false },
+            onNavigateToTool = { toolId ->
+                showGlobalSearch = false
+                navigateToCatalogTool(
+                    navController = navController,
+                    toolId = toolId,
+                    policy = policy,
+                    onOpenGlossary = { showGlobalGlossary = true }
+                )
+            },
+            onOpenAlertRule = { eventType ->
+                showGlobalSearch = false
+                if (policy.hasFeature(AppFeatureKey.NOTIFICATIONS_STUDIO)) {
+                    navController.navigate(NotificationStudioRoute(eventType.name)) {
+                        launchSingleTop = true
+                    }
+                }
+            }
+        )
+    }
+
+    if (showGlobalGlossary) {
+        VedicGlossaryBottomSheet(
+            initialQuery = "",
+            onDismiss = { showGlobalGlossary = false }
+        )
     }
 }

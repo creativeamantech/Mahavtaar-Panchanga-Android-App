@@ -255,6 +255,20 @@ class AdminPanelViewModel @Inject constructor(
         }
     }
 
+    fun applyDraftSwaraHoraNavtaraPure() {
+        _uiState.update { cur ->
+            val draft = cur.editingUserDraft ?: return@update cur
+            cur.copy(
+                editingUserDraft = draft.copy(
+                    role = UserRole.USER,
+                    status = AccessStatus.ACTIVE,
+                    allowedPages = AccessPolicy.PURE_SWARA_HORA_NAVTATA_PAGES,
+                    allowedFeatures = AccessPolicy.PURE_SWARA_HORA_NAVTATA_FEATURES
+                )
+            )
+        }
+    }
+
     fun setDraftAllTattvaFeatures(enabled: Boolean) {
         _uiState.update { cur ->
             val draft = cur.editingUserDraft ?: return@update cur
@@ -381,6 +395,34 @@ class AdminPanelViewModel @Inject constructor(
         }
     }
 
+    fun quickAuthorizeSwaraHoraNavtaraPure(user: ManagedUserAccess) {
+        val p = user.policy
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSaving = true) }
+            val isHi = _uiState.value.preferences.language == AppLanguage.HINDI
+            val result = accessControlRepository.saveUserAccess(
+                userId = p.userId,
+                email = p.email,
+                displayName = p.displayName,
+                role = UserRole.USER,
+                status = AccessStatus.ACTIVE,
+                allowedPages = AccessPolicy.PURE_SWARA_HORA_NAVTATA_PAGES,
+                allowedFeatures = AccessPolicy.PURE_SWARA_HORA_NAVTATA_FEATURES
+            )
+            _uiState.update {
+                it.copy(
+                    isSaving = false,
+                    statusMessage = if (result.isSuccess) {
+                        if (isHi) "स्वर + होरा + नवतारा (शुद्ध) अनुमति दी गई: ${p.email}"
+                        else "Authorized (Swara + Hora + Navtara Pure): ${p.email}"
+                    } else {
+                        result.exceptionOrNull()?.localizedMessage ?: "Failed to authorize user"
+                    }
+                )
+            }
+        }
+    }
+
     fun quickSetUserStatus(user: ManagedUserAccess, newStatus: AccessStatus) {
         val p = user.policy
         viewModelScope.launch {
@@ -495,6 +537,17 @@ class AdminPanelViewModel @Inject constructor(
                 inviteStatus = AccessStatus.ACTIVE,
                 invitePages = setOf(AppPageKey.TATTVA),
                 inviteFeatures = emptySet()
+            )
+        }
+    }
+
+    fun applyInviteSwaraHoraNavtaraPure() {
+        _uiState.update {
+            it.copy(
+                inviteRole = UserRole.USER,
+                inviteStatus = AccessStatus.ACTIVE,
+                invitePages = AccessPolicy.PURE_SWARA_HORA_NAVTATA_PAGES,
+                inviteFeatures = AccessPolicy.PURE_SWARA_HORA_NAVTATA_FEATURES
             )
         }
     }

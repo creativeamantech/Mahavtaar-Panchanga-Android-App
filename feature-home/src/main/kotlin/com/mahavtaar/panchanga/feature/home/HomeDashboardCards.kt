@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brightness3
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.PushPin
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material.icons.rounded.Stars
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
@@ -76,6 +79,7 @@ import com.mahavtaar.panchanga.domain.model.AppPageKey
 import com.mahavtaar.panchanga.domain.model.DailyHoras
 import com.mahavtaar.panchanga.domain.model.PanchangaSnapshot
 import com.mahavtaar.panchanga.domain.model.PlanetTransitionEvent
+import com.mahavtaar.panchanga.domain.model.SwaraNadi
 import com.mahavtaar.panchanga.domain.model.SwaraYogaState
 import com.mahavtaar.panchanga.domain.model.TimingInterval
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
@@ -452,8 +456,14 @@ internal fun NextMajorIngressSpotlightCard(
     val lang = LocalAppLanguage.current
     val ext = LocalExtendedStrings.current
     val vedic = LocalVedicColors.current
+    val showNadiDetails = LocalAccessPolicy.current.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)
 
-    val diffMs = (transit.timestampMs - nowMs).coerceAtLeast(0L)
+    val gocharStartMs = transit.gocharSwaraWindow?.startTimeMs ?: transit.timestampMs
+    val gocharEndMs = transit.gocharSwaraWindow?.endTimeMs ?: (gocharStartMs + 3_600_000L)
+    val isGocharLive = nowMs in gocharStartMs..gocharEndMs
+    val diffMs = (gocharStartMs - nowMs).coerceAtLeast(0L)
+    val remainingLiveMs = (gocharEndMs - nowMs).coerceAtLeast(0L)
+    val gocharNadi = transit.gocharNadi ?: transit.toRasiNumber?.let { VedicGlossaryCatalog.rasiNadiBadge(it, lang).second }
     val planetDisplay = VedicLocalizer.planetName(transit.planetId, transit.planetName, lang)
     val fromDisplay = VedicLocalizer.transitValue(transit.type, transit.fromValue, transit.fromSanskrit, lang)
     val toDisplay = VedicLocalizer.transitValue(transit.type, transit.toValue, transit.toSanskrit, lang)
@@ -463,16 +473,29 @@ internal fun NextMajorIngressSpotlightCard(
         modifier = Modifier
             .clickable(onClick = onOpenPlanetaryPositions)
             .testTag("home_next_ingress_spotlight"),
-        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+        containerColor = if (isGocharLive) {
+            vedic.auspiciousContainer.copy(alpha = 0.42f)
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+        }
     ) {
         SectionHeader(
-            title = ext.nextMajorIngressTitle,
+            title = if (isGocharLive) {
+                if (lang == AppLanguage.HINDI) "● सक्रिय गोचर नाड़ी (1 घंटा)" else "● LIVE Gochar Nadi (1 Hr)"
+            } else {
+                ext.nextMajorIngressTitle
+            },
             subtitle = "${transit.symbol} $planetDisplay · $exactTime",
             trailing = {
                 StatusPill(
-                    label = VedicGlossaryCatalog.formatLiveCountdown(diffMs, lang),
-                    textColor = MaterialTheme.colorScheme.primary,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                    label = if (isGocharLive) {
+                        val rem = VedicGlossaryCatalog.formatLiveCountdown(remainingLiveMs, lang)
+                        if (lang == AppLanguage.HINDI) "शेष $rem" else "$rem left"
+                    } else {
+                        VedicGlossaryCatalog.formatLiveCountdown(diffMs, lang)
+                    },
+                    textColor = if (isGocharLive) vedic.auspicious else MaterialTheme.colorScheme.primary,
+                    containerColor = if (isGocharLive) vedic.auspiciousContainer else MaterialTheme.colorScheme.primaryContainer
                 )
             }
         )
@@ -483,6 +506,51 @@ internal fun NextMajorIngressSpotlightCard(
             color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Bold
         )
+        if (showNadiDetails && gocharNadi != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            val nadiColor = when (gocharNadi) {
+                SwaraNadi.IDA -> vedic.idaNadi
+                SwaraNadi.PINGALA -> vedic.pingalaNadi
+                SwaraNadi.SUSHUMNA -> vedic.sushumnaNadi
+            }
+            val accent = if (isGocharLive) vedic.auspicious else nadiColor
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (lang == AppLanguage.HINDI) {
+                                "नया गोचर नाड़ी (प्रारंभ से +1 घं)"
+                            } else {
+                                "New Gochar Nadi (+1 Hr from Start)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent,
+                            modifier = Modifier.weight(1f)
+                        )
+                        SwaraNadiBadge(nadi = gocharNadi)
+                    }
+                    EventStartEndDateTimeView(
+                        startText = VedicLocalizer.formatDateTimeWithSeconds(gocharStartMs, timezone, lang),
+                        endText = VedicLocalizer.formatDateTimeWithSeconds(gocharEndMs, timezone, lang),
+                        accentColor = accent,
+                        compact = true
+                    )
+                }
+            }
+        }
         if (transit.punyaKala != null) {
             Spacer(modifier = Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1019,16 +1087,26 @@ private fun TimingSummaryRow(
 @Composable
 internal fun UpcomingTransitRowCard(
     transit: PlanetTransitionEvent,
+    nowMs: Long = System.currentTimeMillis(),
     timezone: String = "Asia/Kolkata"
 ) {
     val lang = LocalAppLanguage.current
+    val vedic = LocalVedicColors.current
+    val showNadiDetails = LocalAccessPolicy.current.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)
     val planetDisplay = VedicLocalizer.planetName(transit.planetId, transit.planetName, lang)
     val fromDisplay = VedicLocalizer.transitValue(transit.type, transit.fromValue, transit.fromSanskrit, lang)
     val toDisplay = VedicLocalizer.transitValue(transit.type, transit.toValue, transit.toSanskrit, lang)
     val headline = if (lang == AppLanguage.HINDI) "$planetDisplay → $toDisplay" else transit.specialName ?: "${transit.planetName} → ${transit.toValue}"
-    val exactTime = VedicLocalizer.formatDateTimeWithSeconds(transit.timestampMs, timezone, lang)
+    val gocharStartMs = transit.gocharSwaraWindow?.startTimeMs ?: transit.timestampMs
+    val gocharEndMs = transit.gocharSwaraWindow?.endTimeMs ?: (gocharStartMs + 3_600_000L)
+    val isGocharLive = nowMs in gocharStartMs..gocharEndMs
+    val gocharNadi = transit.gocharNadi ?: transit.toRasiNumber?.let { VedicGlossaryCatalog.rasiNadiBadge(it, lang).second }
+    val exactStart = VedicLocalizer.formatDateTimeWithSeconds(gocharStartMs, timezone, lang)
+    val exactEnd = VedicLocalizer.formatDateTimeWithSeconds(gocharEndMs, timezone, lang)
 
-    PanchangaCard {
+    PanchangaCard(
+        containerColor = if (isGocharLive) vedic.auspiciousContainer.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface
+    ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(40.dp)) {
                 Box(contentAlignment = Alignment.Center) {
@@ -1038,9 +1116,41 @@ internal fun UpcomingTransitRowCard(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(headline, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                Text("$fromDisplay → $toDisplay · $exactTime", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("$fromDisplay → $toDisplay · $exactStart", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            StatusPill(VedicLocalizer.transitRelativeText(transit.relativeText, lang), MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.tertiaryContainer)
+            if (isGocharLive) {
+                val rem = VedicGlossaryCatalog.formatLiveCountdown((gocharEndMs - nowMs).coerceAtLeast(0L), lang)
+                StatusPill(
+                    label = if (lang == AppLanguage.HINDI) "● सक्रिय · $rem" else "● LIVE · $rem",
+                    textColor = vedic.auspicious,
+                    containerColor = vedic.auspiciousContainer
+                )
+            } else {
+                StatusPill(VedicLocalizer.transitRelativeText(transit.relativeText, lang), MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.tertiaryContainer)
+            }
+        }
+        if (showNadiDetails && gocharNadi != null) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (lang == AppLanguage.HINDI) {
+                        "गोचर नाड़ी (1 घं): $exactStart – $exactEnd"
+                    } else {
+                        "Gochar Nadi (1h): $exactStart – $exactEnd"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                SwaraNadiBadge(nadi = gocharNadi)
+            }
         }
     }
 }
@@ -1061,6 +1171,10 @@ internal fun VedicModulesQuickLauncher(
     pinnedModuleKeys: List<String>,
     onUpdatePinnedModules: (List<String>) -> Unit,
     onOpenTodaySchedule: () -> Unit,
+    onOpenAgnihotra: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
+    onOpenSwaraCsvTable: () -> Unit = {},
+    onOpenExplore: () -> Unit = {},
     onOpenKundli: () -> Unit,
     onOpenGunaMilan: () -> Unit,
     onOpenNavtara: () -> Unit,
@@ -1081,14 +1195,48 @@ internal fun VedicModulesQuickLauncher(
     val isHi = lang == AppLanguage.HINDI
 
     val modules = buildList {
-        if (policy.isAdmin) {
-            add(QuickModuleItem("admin_panel", ext.adminPanelTitle, ext.adminTabUsers, Icons.Rounded.AdminPanelSettings, vedic.petalPlum, "home_mod_admin_panel", onOpenAdminPanel))
+        if (policy.canAccessPage(AppPageKey.AGNIHOTRA)) {
+            add(
+                QuickModuleItem(
+                    key = "agnihotra",
+                    title = if (isHi) "अग्निहोत्र" else "Agnihotra",
+                    subtitle = if (isHi) "सूर्योदय · सूर्यास्त" else "Sunrise · Sunset",
+                    icon = Icons.Rounded.LocalFireDepartment,
+                    accent = vedic.petalSaffron,
+                    tag = "home_mod_agnihotra",
+                    onClick = onOpenAgnihotra
+                )
+            )
         }
         if (policy.canAccessPage(AppPageKey.TODAY_SCHEDULE)) {
             add(QuickModuleItem("schedule", strings.moreScheduleTitle, strings.filterMuhurta, Icons.Rounded.Timeline, vedic.petalSaffron, "home_mod_schedule", onOpenTodaySchedule))
         }
+        if (policy.canAccessPage(AppPageKey.CALENDAR)) {
+            add(
+                QuickModuleItem(
+                    key = "calendar",
+                    title = if (isHi) "हिन्दू कैलेंडर" else "Calendar",
+                    subtitle = if (isHi) "मासिक तिथियाँ व पर्व" else "Monthly Tithis",
+                    icon = Icons.Rounded.CalendarMonth,
+                    accent = vedic.petalSaffron,
+                    tag = "home_mod_calendar",
+                    onClick = onOpenCalendar
+                )
+            )
+        }
         if (policy.canAccessPage(AppPageKey.SWARA_YOGA)) {
             add(QuickModuleItem("swara", strings.swaraYogaTitle, strings.moreSwaraTitle, Icons.Rounded.Air, vedic.petalAzure, "home_mod_swara", onOpenSwaraYoga))
+            add(
+                QuickModuleItem(
+                    key = "swara_csv",
+                    title = if (isHi) "स्वर CSV तालिका" else "Swara CSV Table",
+                    subtitle = if (isHi) "तिथि · नाड़ी · समय" else "Date · Nadi · CSV",
+                    icon = Icons.Rounded.TableChart,
+                    accent = vedic.petalAzure,
+                    tag = "home_mod_swara_csv",
+                    onClick = onOpenSwaraCsvTable
+                )
+            )
         }
         if (policy.canAccessPage(AppPageKey.TATTVA)) {
             add(QuickModuleItem("tattva", strings.moreTattvaTitle, strings.dominantTattvaLabel, Icons.Rounded.Spa, vedic.petalEmerald, "home_mod_tattva", onOpenTattva))
@@ -1100,7 +1248,7 @@ internal fun VedicModulesQuickLauncher(
             add(QuickModuleItem("kundli", strings.moreKundliTitle, strings.tabVargas, Icons.Rounded.GridView, vedic.petalPlum, "home_mod_kundli", onOpenKundli))
         }
         if (policy.canAccessPage(AppPageKey.GUNA_MILAN)) {
-            add(QuickModuleItem("guna", strings.moreGunaMilanTitle, strings.totalScoreLabel, Icons.Rounded.Favorite, vedic.petalPlum, "home_mod_guna", onOpenGunaMilan))
+            add(QuickModuleItem("guna_milan", strings.moreGunaMilanTitle, strings.totalScoreLabel, Icons.Rounded.Favorite, vedic.petalPlum, "home_mod_guna", onOpenGunaMilan))
         }
         if (policy.canAccessPage(AppPageKey.NAVTATA)) {
             add(QuickModuleItem("navtara", strings.moreNavtaraTitle, strings.taraScoreLabel, Icons.Rounded.Stars, vedic.petalAzure, "home_mod_navtara", onOpenNavtara))
@@ -1117,76 +1265,53 @@ internal fun VedicModulesQuickLauncher(
         if (policy.canAccessPage(AppPageKey.SETTINGS)) {
             add(QuickModuleItem("settings", strings.settingsTitle, strings.languageSectionTitle, Icons.Rounded.Tune, vedic.petalAzure, "home_mod_settings", onOpenSettings))
         }
+        if (policy.isAdmin) {
+            add(QuickModuleItem("admin_panel", ext.adminPanelTitle, ext.adminTabUsers, Icons.Rounded.AdminPanelSettings, vedic.petalPlum, "home_mod_admin_panel", onOpenAdminPanel))
+        }
     }
 
     if (modules.isEmpty()) return
 
-    var showAllTools by remember { mutableStateOf(false) }
     var showPinEditor by remember { mutableStateOf(false) }
 
     val byKey = remember(modules) { modules.associateBy { it.key } }
     val pinned = remember(modules, pinnedModuleKeys) {
-        val resolved = pinnedModuleKeys.mapNotNull { byKey[it] }.distinctBy { it.key }.take(4)
+        val resolved = pinnedModuleKeys
+            .map { if (it == "guna") "guna_milan" else it }
+            .mapNotNull { byKey[it] }
+            .distinctBy { it.key }
+            .take(6)
         if (resolved.isNotEmpty()) resolved else modules.take(4)
     }
-    val pinnedKeysSet = remember(pinned) { pinned.map { it.key }.toSet() }
-    val otherModules = remember(modules, pinnedKeysSet) { modules.filterNot { it.key in pinnedKeysSet } }
 
     PanchangaCard {
         SectionHeader(
-            title = if (isHi) "पिन किए गए शॉर्टकट" else "Pinned Shortcuts",
-            subtitle = strings.vedicModulesSubtitle,
+            title = if (isHi) "पिन किए गए उपकरण" else "Pinned Tools",
+            subtitle = if (isHi) "खोजें टैब से सिंक किए गए पसंदीदा" else "Synced with Explore favorites",
             trailing = {
-                if (modules.size > 4) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (modules.size > 4) {
+                        TextButton(
+                            onClick = { showPinEditor = true },
+                            modifier = Modifier.testTag("home_edit_pins_button")
+                        ) {
+                            Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (isHi) "बदलें" else "Edit")
+                        }
+                    }
                     TextButton(
-                        onClick = { showPinEditor = true },
-                        modifier = Modifier.testTag("home_edit_pins_button")
+                        onClick = onOpenExplore,
+                        modifier = Modifier.testTag("home_open_explore_button")
                     ) {
-                        Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (isHi) "बदलें" else "Edit")
+                        Text(if (isHi) "सभी" else "All")
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
                     }
                 }
             }
         )
         Spacer(modifier = Modifier.height(10.dp))
         QuickModuleGrid(items = pinned)
-
-        if (otherModules.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showAllTools = !showAllTools }
-                    .minimumInteractiveComponentSize()
-                    .padding(top = 6.dp)
-                    .testTag("home_toggle_all_tools_row"),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (isHi) {
-                        if (showAllTools) "अन्य उपकरण छिपाएं" else "सभी अन्य उपकरण (${otherModules.size})"
-                    } else {
-                        if (showAllTools) "Hide Other Tools" else "All Tools (${otherModules.size} more)"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Icon(
-                    imageVector = if (showAllTools) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-            AnimatedVisibility(visible = showAllTools) {
-                Column(modifier = Modifier.padding(top = 8.dp)) {
-                    QuickModuleGrid(items = otherModules)
-                }
-            }
-        }
     }
 
     if (showPinEditor) {
@@ -1206,12 +1331,12 @@ internal fun VedicModulesQuickLauncher(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = if (isHi) "होम पर 4 शॉर्टकट पिन करें (${draftKeys.size}/4)" else "Pin up to 4 Home Shortcuts (${draftKeys.size}/4)",
+                    text = if (isHi) "होम पर 6 शॉर्टकट पिन करें (${draftKeys.size}/6)" else "Pin up to 6 Home Shortcuts (${draftKeys.size}/6)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (isHi) "अपने सबसे अधिक उपयोग किए जाने वाले उपकरण चुनें।" else "Choose your most-used tools for instant access on Home.",
+                    text = if (isHi) "अपने सबसे अधिक उपयोग किए जाने वाले उपकरण चुनें।" else "Choose your most-used tools for instant access on Today.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1224,7 +1349,7 @@ internal fun VedicModulesQuickLauncher(
                                     onClick = {
                                         draftKeys = if (isPinned) {
                                             if (draftKeys.size > 1) draftKeys - mod.key else draftKeys
-                                        } else if (draftKeys.size < 4) {
+                                        } else if (draftKeys.size < 6) {
                                             draftKeys + mod.key
                                         } else {
                                             draftKeys.drop(1) + mod.key

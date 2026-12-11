@@ -58,6 +58,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.mahavtaar.panchanga.core.TimeFormatters
+import com.mahavtaar.panchanga.data.session.PanchangaSessionHolder
 import com.mahavtaar.panchanga.domain.model.AppFeatureKey
 import com.mahavtaar.panchanga.domain.model.AppLanguage
 import com.mahavtaar.panchanga.domain.model.Auspiciousness
@@ -72,6 +73,7 @@ import com.mahavtaar.panchanga.domain.repository.UserPreferencesRepository
 import com.mahavtaar.panchanga.domain.usecase.GetDailyPanchangaUseCase
 import com.mahavtaar.panchanga.domain.usecase.GetLiveHoraUseCase
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
+import com.mahavtaar.panchanga.ui.components.CompactDateSwitcherBar
 import com.mahavtaar.panchanga.ui.components.ErrorStateCard
 import com.mahavtaar.panchanga.ui.components.EventStartEndDateTimeView
 import com.mahavtaar.panchanga.ui.components.LanguageTogglePill
@@ -93,15 +95,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.time.Instant
+import java.time.LocalDate
 import java.util.Locale
 import javax.inject.Inject
 
 data class TodayScheduleUiState(
     val preferences: UserPreferences = UserPreferences(),
+    val selectedDate: LocalDate = LocalDate.now(),
     val selectedCategory: ScheduleCategory = ScheduleCategory.ALL,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
@@ -116,7 +120,8 @@ class TodayScheduleViewModel @Inject constructor(
     private val getDailyPanchangaUseCase: GetDailyPanchangaUseCase,
     private val getLiveHoraUseCase: GetLiveHoraUseCase,
     private val astrologyRepository: AstrologyRepository,
-    private val preferencesRepository: UserPreferencesRepository
+    private val preferencesRepository: UserPreferencesRepository,
+    private val sessionHolder: PanchangaSessionHolder
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(TodayScheduleUiState())
@@ -125,13 +130,15 @@ class TodayScheduleViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
-            preferencesRepository.preferences.collect { prefs ->
-                _uiState.update { it.copy(preferences = prefs) }
+            combine(preferencesRepository.preferences, sessionHolder.selectedDate) { prefs, date ->
+                prefs to date
+            }.collect { (prefs, date) ->
+                _uiState.update { it.copy(preferences = prefs, selectedDate = date) }
                 val loc = prefs.selectedLocation
-                val key = "${loc.name}|${"%.5f".format(Locale.US, loc.latitude)}|${"%.5f".format(Locale.US, loc.longitude)}|${loc.timezone}|${prefs.monthSystem.apiKey}|${prefs.ayanamsha.apiKey}"
+                val key = "${loc.name}|${"%.5f".format(Locale.US, loc.latitude)}|${"%.5f".format(Locale.US, loc.longitude)}|${loc.timezone}|${prefs.monthSystem.apiKey}|${prefs.ayanamsha.apiKey}|$date"
                 if (key != lastComputeKey) {
                     lastComputeKey = key
-                    load(prefs)
+                    load(prefs, date)
                 }
             }
         }
@@ -153,16 +160,14 @@ class TodayScheduleViewModel @Inject constructor(
         }
     }
 
-    private fun load(prefs: UserPreferences) {
+    private fun load(prefs: UserPreferences, date: LocalDate) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             runCatching {
                 val now = System.currentTimeMillis()
-                val zone = TimeFormatters.safeZoneId(prefs.selectedLocation.timezone)
-                val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
                 val snap = getDailyPanchangaUseCase(
                     location = prefs.selectedLocation,
-                    date = today,
+                    date = date,
                     monthSystem = prefs.monthSystem,
                     ayanamsha = prefs.ayanamsha,
                     includeExtendedTransits = false
@@ -177,6 +182,11 @@ class TodayScheduleViewModel @Inject constructor(
         }
     }
 
+    fun onPreviousDay() = sessionHolder.shiftDays(-1)
+    fun onNextDay() = sessionHolder.shiftDays(1)
+    fun onSelectToday() = sessionHolder.selectToday(_uiState.value.preferences.selectedLocation.timezone)
+    fun onSelectDate(date: LocalDate) = sessionHolder.selectDate(date)
+
     fun selectCategory(cat: ScheduleCategory) = _uiState.update { it.copy(selectedCategory = cat) }
 
     fun toggleLanguage() {
@@ -186,7 +196,7 @@ class TodayScheduleViewModel @Inject constructor(
 
     fun retry() {
         lastComputeKey = null
-        load(_uiState.value.preferences)
+        load(_uiState.value.preferences, _uiState.value.selectedDate)
     }
 }
 
@@ -272,6 +282,18 @@ fun TodayScheduleScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                item(key = "schedule_date_switcher") {
+                    CompactDateSwitcherBar(
+                        selectedDate = state.selectedDate,
+                        onPreviousDay = viewModel::onPreviousDay,
+                        onNextDay = viewModel::onNextDay,
+                        onSelectToday = viewModel::onSelectToday,
+                        onSelectDate = viewModel::onSelectDate,
+                        timezoneId = state.preferences.selectedLocation.timezone,
+                        tagPrefix = "schedule_date"
+                    )
+                }
+
                 if (state.snapshot != null && state.dailyHoras != null) {
                     item(key = "live_hero") {
                         ScheduleLiveHeroCard(

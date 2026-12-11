@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mahavtaar.panchanga.core.TimeFormatters
 import com.mahavtaar.panchanga.data.backup.GoogleDriveBackupManager
+import com.mahavtaar.panchanga.data.session.PanchangaSessionHolder
 import com.mahavtaar.panchanga.domain.model.AppLanguage
 import com.mahavtaar.panchanga.domain.model.CityLocation
 import com.mahavtaar.panchanga.domain.model.CloudUser
@@ -15,10 +16,12 @@ import com.mahavtaar.panchanga.domain.model.GoogleDriveBackupStatus
 import com.mahavtaar.panchanga.domain.model.NavtaraDailyFeedback
 import com.mahavtaar.panchanga.domain.model.NavtaraDayCategory
 import com.mahavtaar.panchanga.domain.model.NavtaraFeedbackRating
+import com.mahavtaar.panchanga.domain.model.NavtaraFeedbackPromptResolver
 import com.mahavtaar.panchanga.domain.model.NavtaraPeriodReport
 import com.mahavtaar.panchanga.domain.model.NavtaraProfile
 import com.mahavtaar.panchanga.domain.model.NavtaraResult
 import com.mahavtaar.panchanga.domain.model.PanchangaSnapshot
+import com.mahavtaar.panchanga.domain.model.PendingNavtaraFeedbackPrompt
 import com.mahavtaar.panchanga.domain.model.SavedNavtaraReport
 import com.mahavtaar.panchanga.domain.model.UserPreferences
 import com.mahavtaar.panchanga.domain.repository.AstrologyRepository
@@ -30,6 +33,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -71,6 +75,10 @@ data class NavtaraUiState(
     val isGeneratingPeriod: Boolean = false,
     val rawPeriodReport: NavtaraPeriodReport? = null,
     val periodReport: NavtaraPeriodReport? = null,
+    val yesterdaySnapshot: PanchangaSnapshot? = null,
+    val todayZoneSnapshot: PanchangaSnapshot? = null,
+    val pendingFeedbackPrompt: PendingNavtaraFeedbackPrompt? = null,
+    val showEndOfNakshatraDialog: Boolean = false,
     val statusMessage: String? = null
 )
 
@@ -81,19 +89,24 @@ class NavtaraViewModel @Inject constructor(
     private val astrologyRepository: AstrologyRepository,
     private val preferencesRepository: UserPreferencesRepository,
     private val googleDriveBackupManager: GoogleDriveBackupManager,
-    private val cloudAccountRepository: CloudAccountRepository
+    private val cloudAccountRepository: CloudAccountRepository,
+    private val sessionHolder: PanchangaSessionHolder
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(NavtaraUiState())
+    private val _uiState = MutableStateFlow(NavtaraUiState(inspectDate = sessionHolder.selectedDate.value))
     val uiState: StateFlow<NavtaraUiState> = _uiState.asStateFlow()
     private var lastComputeKey: String? = null
     private var autoSelectedProfileOnce = false
+    private val autoShownPromptKeys = HashSet<String>()
 
     init {
         viewModelScope.launch {
-            preferencesRepository.preferences.collect { prefs ->
-                _uiState.update { it.copy(preferences = prefs) }
-                recomputeIfNeeded(prefs, _uiState.value.inspectDate)
+            combine(preferencesRepository.preferences, sessionHolder.selectedDate) { prefs, date ->
+                prefs to date
+            }.collect { (prefs, date) ->
+                _uiState.update { it.copy(preferences = prefs, inspectDate = date) }
+                recomputeIfNeeded(prefs, date)
+                refreshPendingFeedbackPrompt()
             }
         }
 
@@ -157,6 +170,7 @@ class NavtaraViewModel @Inject constructor(
                             periodReport = mergeFeedbacks(current.rawPeriodReport, map)
                         )
                     }
+                    refreshPendingFeedbackPrompt()
                 }
         }
 
@@ -190,6 +204,28 @@ class NavtaraViewModel @Inject constructor(
                     ayanamsha = prefs.ayanamsha,
                     includeExtendedTransits = true
                 )
+                val todayZoneSnap = if (targetDate == todayInZone) {
+                    snap
+                } else {
+                    runCatching {
+                        getDailyPanchangaUseCase(
+                            location = prefs.selectedLocation,
+                            date = todayInZone,
+                            monthSystem = prefs.monthSystem,
+                            ayanamsha = prefs.ayanamsha,
+                            includeExtendedTransits = false
+                        )
+                    }.getOrNull()
+                }
+                val yesterdaySnap = runCatching {
+                    getDailyPanchangaUseCase(
+                        location = prefs.selectedLocation,
+                        date = todayInZone.minusDays(1),
+                        monthSystem = prefs.monthSystem,
+                        ayanamsha = prefs.ayanamsha,
+                        includeExtendedTransits = false
+                    )
+                }.getOrNull()
                 val activeNak = if (targetDate == todayInZone) {
                     snap.nakshatra.firstOrNull { seg ->
                         val s = seg.startTimeMs ?: Long.MIN_VALUE
@@ -202,18 +238,27 @@ class NavtaraViewModel @Inject constructor(
                 val transitNum = (activeNak?.number ?: 1).coerceIn(1, 27)
                 val todayRes = astrologyRepository.computeNavtara(prefs.birthNakshatra, transitNum)
                 val fullMatrix = astrologyRepository.computeNavtaraMatrix(prefs.birthNakshatra)
-                Pair(snap, Triple(transitNum, todayRes, fullMatrix))
-            }.onSuccess { (snap, triple) ->
-                val (transitNum, todayRes, fullMatrix) = triple
+                listOf(snap, todayZoneSnap, yesterdaySnap, transitNum, todayRes, fullMatrix)
+            }.onSuccess { payload ->
+                val snap = payload[0] as PanchangaSnapshot
+                val todayZoneSnap = payload[1] as PanchangaSnapshot?
+                val yesterdaySnap = payload[2] as PanchangaSnapshot?
+                val transitNum = payload[3] as Int
+                val todayRes = payload[4] as NavtaraResult
+                @Suppress("UNCHECKED_CAST")
+                val fullMatrix = payload[5] as List<NavtaraResult>
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         snapshot = snap,
+                        todayZoneSnapshot = todayZoneSnap,
+                        yesterdaySnapshot = yesterdaySnap,
                         transitNakshatraNumber = transitNum,
                         todayResult = todayRes,
                         matrix = fullMatrix
                     )
                 }
+                refreshPendingFeedbackPrompt()
                 if (_uiState.value.rawPeriodReport != null) {
                     generatePeriodReport()
                 }
@@ -223,16 +268,114 @@ class NavtaraViewModel @Inject constructor(
         }
     }
 
-    fun setInspectDate(date: LocalDate) {
-        _uiState.update { it.copy(inspectDate = date) }
-        recomputeIfNeeded(_uiState.value.preferences, date)
+    private fun refreshPendingFeedbackPrompt(forceShowDialog: Boolean = false) {
+        val current = _uiState.value
+        val snapshots = listOfNotNull(current.yesterdaySnapshot, current.todayZoneSnapshot ?: current.snapshot)
+        if (snapshots.isEmpty()) return
+
+        val prompt = NavtaraFeedbackPromptResolver.resolvePendingPrompt(
+            snapshots = snapshots,
+            birthNakshatra = current.preferences.birthNakshatra,
+            feedbacksByDate = current.feedbacksByDate,
+            lastDismissedKey = current.preferences.lastDismissedNavtaraFeedbackKey,
+            nowMs = System.currentTimeMillis(),
+            computeTara = { birthNak, transitNak ->
+                astrologyRepository.computeNavtara(birthNak, transitNak)
+            }
+        )
+
+        if (prompt != null) {
+            val shouldPopDialog = forceShowDialog ||
+                (current.preferences.navtaraNakshatraConfigured && autoShownPromptKeys.add(prompt.windowKey))
+            _uiState.update {
+                it.copy(
+                    pendingFeedbackPrompt = prompt,
+                    showEndOfNakshatraDialog = if (shouldPopDialog) true else it.showEndOfNakshatraDialog
+                )
+            }
+        } else {
+            _uiState.update {
+                it.copy(
+                    pendingFeedbackPrompt = null,
+                    showEndOfNakshatraDialog = false
+                )
+            }
+        }
     }
 
-    fun shiftInspectDate(deltaDays: Long) = setInspectDate(_uiState.value.inspectDate.plusDays(deltaDays))
+    fun openEndOfNakshatraFeedbackDialog() {
+        val current = _uiState.value
+        val existingPrompt = current.pendingFeedbackPrompt
+        if (existingPrompt != null) {
+            _uiState.update { it.copy(showEndOfNakshatraDialog = true) }
+            return
+        }
+        val snap = current.todayZoneSnapshot ?: current.snapshot ?: return
+        val now = System.currentTimeMillis()
+        val seg = snap.nakshatra.firstOrNull { s ->
+            val st = s.startTimeMs ?: Long.MIN_VALUE
+            val en = s.endTimeMs ?: Long.MAX_VALUE
+            now in st..en
+        } ?: snap.nakshatra.firstOrNull() ?: return
+        val endMs = seg.endTimeMs ?: now
+        val tara = astrologyRepository.computeNavtara(current.preferences.birthNakshatra, seg.number.coerceIn(1, 27))
+        val manualPrompt = PendingNavtaraFeedbackPrompt(
+            windowKey = NavtaraFeedbackPromptResolver.windowKey(snap.dateIso, seg.number, endMs),
+            dateIso = snap.dateIso,
+            nakshatraNumber = seg.number.coerceIn(1, 27),
+            nakshatraName = seg.name,
+            taraResult = tara,
+            endedAtMs = endMs,
+            isEndingSoon = endMs > now
+        )
+        _uiState.update {
+            it.copy(
+                pendingFeedbackPrompt = manualPrompt,
+                showEndOfNakshatraDialog = true
+            )
+        }
+    }
+
+    fun dismissEndOfNakshatraPromptLater() {
+        val prompt = _uiState.value.pendingFeedbackPrompt
+        _uiState.update { it.copy(showEndOfNakshatraDialog = false, pendingFeedbackPrompt = null) }
+        if (prompt != null) {
+            viewModelScope.launch {
+                preferencesRepository.setLastDismissedNavtaraFeedbackKey(prompt.windowKey)
+            }
+        }
+    }
+
+    fun submitEndOfNakshatraFeedback(rating: NavtaraFeedbackRating, note: String) {
+        val prompt = _uiState.value.pendingFeedbackPrompt ?: return
+        _uiState.update { it.copy(showEndOfNakshatraDialog = false, pendingFeedbackPrompt = null) }
+        viewModelScope.launch {
+            preferencesRepository.setLastDismissedNavtaraFeedbackKey(prompt.windowKey)
+        }
+        saveDailyFeedback(prompt.dateIso, rating, note)
+    }
+
+    fun setFeedbackReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setNavtaraFeedbackReminderEnabled(enabled)
+        }
+    }
+
+    fun setInspectDate(date: LocalDate) {
+        _uiState.update { it.copy(inspectDate = date) }
+        sessionHolder.selectDate(date)
+    }
+
+    fun shiftInspectDate(deltaDays: Long) {
+        val next = _uiState.value.inspectDate.plusDays(deltaDays)
+        _uiState.update { it.copy(inspectDate = next) }
+        sessionHolder.selectDate(next)
+    }
 
     fun resetInspectDateToToday() {
-        val zone = TimeFormatters.safeZoneId(_uiState.value.preferences.selectedLocation.timezone)
-        setInspectDate(LocalDate.now(zone))
+        val tz = _uiState.value.preferences.selectedLocation.timezone
+        sessionHolder.selectToday(tz)
+        _uiState.update { it.copy(inspectDate = sessionHolder.selectedDate.value) }
     }
 
     fun setMatrixFilter(category: NavtaraDayCategory?) {

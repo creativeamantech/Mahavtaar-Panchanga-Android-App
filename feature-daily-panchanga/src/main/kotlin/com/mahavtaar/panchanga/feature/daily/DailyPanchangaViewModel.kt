@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mahavtaar.panchanga.core.TimeFormatters
 import com.mahavtaar.panchanga.data.session.PanchangaSessionHolder
+import com.mahavtaar.panchanga.domain.model.NatalDailyOverlay
 import com.mahavtaar.panchanga.domain.model.PanchangaSnapshot
 import com.mahavtaar.panchanga.domain.model.UserPreferences
+import com.mahavtaar.panchanga.domain.repository.AstrologyRepository
 import com.mahavtaar.panchanga.domain.repository.UserPreferencesRepository
 import com.mahavtaar.panchanga.domain.usecase.GetDailyPanchangaUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -32,19 +34,22 @@ data class DailyPanchangaUiState(
     val nowMs: Long = System.currentTimeMillis(),
     val liveClockText: String = "",
     val selectedSubTab: Int = 0, // 0 = 5 Angas, 1 = Muhurtas & Choghadiya
-    val content: DailyContentState = DailyContentState.Loading
+    val content: DailyContentState = DailyContentState.Loading,
+    val natalOverlay: NatalDailyOverlay? = null
 )
 
 @HiltViewModel
 class DailyPanchangaViewModel @Inject constructor(
     private val preferencesRepository: UserPreferencesRepository,
     private val sessionHolder: PanchangaSessionHolder,
-    private val getDailyPanchanga: GetDailyPanchangaUseCase
+    private val getDailyPanchanga: GetDailyPanchangaUseCase,
+    private val astrologyRepository: AstrologyRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(DailyPanchangaUiState())
     val uiState: StateFlow<DailyPanchangaUiState> = _uiState.asStateFlow()
     private var lastComputeKey: String? = null
+    private var lastOverlayKey: String? = null
 
     init {
         viewModelScope.launch {
@@ -61,6 +66,31 @@ class DailyPanchangaViewModel @Inject constructor(
                     if (key != lastComputeKey || _uiState.value.content !is DailyContentState.Success) {
                         lastComputeKey = key
                         loadPanchanga(prefs, date)
+                    }
+                }
+        }
+        viewModelScope.launch {
+            combine(
+                preferencesRepository.preferences,
+                sessionHolder.selectedDate,
+                astrologyRepository.observeSavedKundliCharts()
+            ) { prefs, date, savedCharts -> Triple(prefs, date, savedCharts) }
+                .collect { (prefs, date, savedCharts) ->
+                    val activeChart = prefs.defaultKundliChartId?.let { id ->
+                        savedCharts.firstOrNull { it.id == id }
+                    } ?: savedCharts.firstOrNull()
+                    if (activeChart == null) {
+                        lastOverlayKey = null
+                        _uiState.update { it.copy(natalOverlay = null) }
+                    } else {
+                        val oKey = "${activeChart.id}|$date|${prefs.ayanamsha.apiKey}"
+                        if (oKey != lastOverlayKey) {
+                            lastOverlayKey = oKey
+                            val overlay = runCatching {
+                                astrologyRepository.computeNatalDailyOverlay(activeChart, date, prefs.ayanamsha)
+                            }.getOrNull()
+                            _uiState.update { it.copy(natalOverlay = overlay) }
+                        }
                     }
                 }
         }

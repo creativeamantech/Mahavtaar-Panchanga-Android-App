@@ -22,8 +22,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -36,6 +39,7 @@ import javax.inject.Inject
 class VedicAnnouncementService : Service() {
 
     companion object {
+        const val FGS_NOTIFICATION_ID = 44_960
         const val EXTRA_NOTIFICATION_ID = "extra_notif_id"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_BODY = "extra_body"
@@ -47,6 +51,7 @@ class VedicAnnouncementService : Service() {
         const val EXTRA_TUNE_URI = "extra_tune_uri"
         const val EXTRA_VOICE_SOURCE = "extra_voice_source"
         const val EXTRA_RECORDING_PATH = "extra_recording_path"
+        const val EXTRA_IS_HIGH_PRIORITY = "extra_is_high_priority"
 
         fun createIntent(
             context: Context,
@@ -60,7 +65,8 @@ class VedicAnnouncementService : Service() {
             tuneSource: TuneSourceType,
             tuneUriOrId: String,
             voiceSource: VoiceSourceType,
-            recordingPath: String?
+            recordingPath: String?,
+            isHighPriority: Boolean = false
         ): Intent = Intent(context, VedicAnnouncementService::class.java).apply {
             putExtra(EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(EXTRA_TITLE, title)
@@ -72,6 +78,7 @@ class VedicAnnouncementService : Service() {
             putExtra(EXTRA_TUNE_SOURCE, tuneSource.name)
             putExtra(EXTRA_TUNE_URI, tuneUriOrId)
             putExtra(EXTRA_VOICE_SOURCE, voiceSource.name)
+            putExtra(EXTRA_IS_HIGH_PRIORITY, isHighPriority)
             if (!recordingPath.isNullOrBlank()) {
                 putExtra(EXTRA_RECORDING_PATH, recordingPath)
             }
@@ -90,10 +97,25 @@ class VedicAnnouncementService : Service() {
     @Inject
     lateinit var notificationScheduler: PanchangaNotificationScheduler
 
+    private data class AnnouncementRequest(
+        val speech: String,
+        val fallbackSpeech: String,
+        val language: AppLanguage,
+        val deliveryMode: AlertDeliveryMode,
+        val tuneSource: TuneSourceType,
+        val tuneUriOrId: String,
+        val voiceSource: VoiceSourceType,
+        val recordingPath: String?,
+        val isHighPriority: Boolean = false,
+        val hasRetriedAfterPreemption: Boolean = false
+    )
+
     private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
     private val activeTasks = AtomicInteger(0)
+    private val playbackMutex = Mutex()
     private val lifecycleLock = Any()
+    private val pendingQueue = ArrayDeque<AnnouncementRequest>()
 
     @Volatile
     private var latestStartId: Int = 0
@@ -104,83 +126,156 @@ class VedicAnnouncementService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notificationId = intent?.getIntExtra(EXTRA_NOTIFICATION_ID, 44_001) ?: 44_001
         val title = intent?.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "Mahavtaar Panchanga" }
-        val body = intent?.getStringExtra(EXTRA_BODY).orEmpty()
-        val speech = intent?.getStringExtra(EXTRA_SPEECH).orEmpty()
-        val fallbackSpeech = intent?.getStringExtra(EXTRA_FALLBACK_SPEECH).orEmpty()
-        val language = intent?.getStringExtra(EXTRA_LANGUAGE)?.let {
-            runCatching { AppLanguage.valueOf(it) }.getOrNull()
-        } ?: AppLanguage.ENGLISH
-        val deliveryMode = intent?.getStringExtra(EXTRA_DELIVERY_MODE)?.let {
-            runCatching { AlertDeliveryMode.valueOf(it) }.getOrNull()
-        } ?: AlertDeliveryMode.TUNE_AND_VOICE
-        val tuneSource = intent?.getStringExtra(EXTRA_TUNE_SOURCE)?.let {
-            runCatching { TuneSourceType.valueOf(it) }.getOrNull()
-        } ?: TuneSourceType.BUILTIN_VEDIC
-        val tuneUriOrId = intent?.getStringExtra(EXTRA_TUNE_URI).orEmpty()
-        val voiceSource = intent?.getStringExtra(EXTRA_VOICE_SOURCE)?.let {
-            runCatching { VoiceSourceType.valueOf(it) }.getOrNull()
-        } ?: VoiceSourceType.BUILTIN_TTS
-        val recordingPath = intent?.getStringExtra(EXTRA_RECORDING_PATH)
+        val request = AnnouncementRequest(
+            speech = intent?.getStringExtra(EXTRA_SPEECH).orEmpty(),
+            fallbackSpeech = intent?.getStringExtra(EXTRA_FALLBACK_SPEECH).orEmpty(),
+            language = intent?.getStringExtra(EXTRA_LANGUAGE)?.let {
+                runCatching { AppLanguage.valueOf(it) }.getOrNull()
+            } ?: AppLanguage.ENGLISH,
+            deliveryMode = intent?.getStringExtra(EXTRA_DELIVERY_MODE)?.let {
+                runCatching { AlertDeliveryMode.valueOf(it) }.getOrNull()
+            } ?: AlertDeliveryMode.TUNE_AND_VOICE,
+            tuneSource = intent?.getStringExtra(EXTRA_TUNE_SOURCE)?.let {
+                runCatching { TuneSourceType.valueOf(it) }.getOrNull()
+            } ?: TuneSourceType.BUILTIN_VEDIC,
+            tuneUriOrId = intent?.getStringExtra(EXTRA_TUNE_URI).orEmpty(),
+            voiceSource = intent?.getStringExtra(EXTRA_VOICE_SOURCE)?.let {
+                runCatching { VoiceSourceType.valueOf(it) }.getOrNull()
+            } ?: VoiceSourceType.BUILTIN_TTS,
+            recordingPath = intent?.getStringExtra(EXTRA_RECORDING_PATH),
+            isHighPriority = intent?.getBooleanExtra(EXTRA_IS_HIGH_PRIORITY, false) ?: false
+        )
 
-        val notification = notificationScheduler.buildAlertNotification(notificationId, title, body)
+        // Use a dedicated transient FGS notification ID so individual alert banners posted by
+        // VedicAlertAlarmReceiver for simultaneous events are never overwritten or detached.
+        val statusNotification = notificationScheduler.buildAnnouncementForegroundNotification(title, request.language)
         val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         } else {
             0
         }
         runCatching {
-            ServiceCompat.startForeground(this, notificationId, notification, fgType)
+            ServiceCompat.startForeground(this, FGS_NOTIFICATION_ID, statusNotification, fgType)
         }
 
         synchronized(lifecycleLock) {
             latestStartId = startId
-            activeTasks.incrementAndGet()
-            if (wakeLock?.isHeld != true) {
-                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                wakeLock = runCatching {
-                    pm?.newWakeLock(
-                        PowerManager.PARTIAL_WAKE_LOCK,
-                        "mahavtaar:vedic_announcement_service"
-                    )?.apply {
-                        setReferenceCounted(false)
-                        acquire(45_000L)
-                    }
-                }.getOrNull()
+            if (request.isHighPriority) {
+                // Exact Agnihotra mantras jump ahead of all queued Swara/Hora/Panchanga announcements
+                pendingQueue.addFirst(request)
+                audioController.activateCriticalAgnihotraGuard(60_000L)
+                audioController.preemptNormalPlayback()
+            } else {
+                pendingQueue.addLast(request)
             }
+            activeTasks.incrementAndGet()
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val wl = wakeLock ?: runCatching {
+                pm?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "mahavtaar:vedic_announcement_service"
+                )?.apply {
+                    setReferenceCounted(false)
+                }
+            }.getOrNull().also { wakeLock = it }
+            runCatching { wl?.acquire(120_000L) }
         }
 
+        launchQueueDrain()
+        return START_NOT_STICKY
+    }
+
+    private fun launchQueueDrain() {
         serviceScope.launch {
             try {
-                val audioSettings = notificationStudioRepository.getAudioSettings()
-                val prefs = preferencesRepository.preferences.first()
-                val zone = TimeFormatters.safeZoneId(prefs.selectedLocation.timezone)
-                val nowMs = System.currentTimeMillis()
-                val localNow = Instant.ofEpochMilli(nowMs).atZone(zone)
-                val minuteOfDay = localNow.hour * 60 + localNow.minute
-                if (audioSettings.masterEnabled &&
-                    !audioSettings.isManualDndActive(nowMs) &&
-                    !audioSettings.isWithinQuietHours(minuteOfDay)
-                ) {
-                    audioController.playFullAlertSequence(
-                        deliveryMode = deliveryMode,
-                        tuneSource = tuneSource,
-                        tuneUriOrId = tuneUriOrId,
-                        voiceSource = voiceSource,
-                        customRecordingPath = recordingPath,
-                        spokenText = speech,
-                        language = language,
-                        audioSettings = audioSettings,
-                        ignoreSilentCheck = false,
-                        fallbackText = fallbackSpeech,
-                        isInAppPreview = false
-                    )
+                // Wait outside playbackMutex if only non-critical items remain while critical
+                // Agnihotra playback/guard is active, so an incoming Agnihotra request acquires
+                // playbackMutex with zero wait time.
+                var waitedMs = 0L
+                while (waitedMs < 60_000L) {
+                    val hasUrgent = synchronized(lifecycleLock) {
+                        pendingQueue.any { it.isHighPriority }
+                    }
+                    if (hasUrgent || !audioController.isCriticalPlaybackOrGuardActive()) break
+                    delay(200L)
+                    waitedMs += 200L
+                }
+
+                var reenqueueAfterPreemption: AnnouncementRequest? = null
+
+                playbackMutex.withLock {
+                    val nextReq = synchronized(lifecycleLock) {
+                        val highIdx = pendingQueue.indexOfFirst { it.isHighPriority }
+                        if (highIdx >= 0) pendingQueue.removeAt(highIdx) else pendingQueue.removeFirstOrNull()
+                    } ?: return@withLock
+
+                    // If a non-critical alert was dequeued right as Agnihotra guard activated,
+                    // put it back so Agnihotra runs first and this Nadi/Swara alert speaks cleanly after.
+                    if (!nextReq.isHighPriority && audioController.isCriticalPlaybackOrGuardActive()) {
+                        if (!nextReq.hasRetriedAfterPreemption) {
+                            reenqueueAfterPreemption = nextReq.copy(hasRetriedAfterPreemption = true)
+                        }
+                        return@withLock
+                    }
+
+                    val audioSettings = notificationStudioRepository.getAudioSettings()
+                    val prefs = preferencesRepository.preferences.first()
+                    val zone = TimeFormatters.safeZoneId(prefs.selectedLocation.timezone)
+                    val nowMs = System.currentTimeMillis()
+                    val localNow = Instant.ofEpochMilli(nowMs).atZone(zone)
+                    val minuteOfDay = localNow.hour * 60 + localNow.minute
+
+                    // Re-check right after async DataStore/Room reads before grabbing audio
+                    if (!nextReq.isHighPriority && audioController.isCriticalPlaybackOrGuardActive(nowMs)) {
+                        if (!nextReq.hasRetriedAfterPreemption) {
+                            reenqueueAfterPreemption = nextReq.copy(hasRetriedAfterPreemption = true)
+                        }
+                        return@withLock
+                    }
+
+                    if (audioSettings.masterEnabled &&
+                        !audioSettings.isManualDndActive(nowMs) &&
+                        !audioSettings.isWithinQuietHours(minuteOfDay)
+                    ) {
+                        audioController.playFullAlertSequence(
+                            deliveryMode = nextReq.deliveryMode,
+                            tuneSource = nextReq.tuneSource,
+                            tuneUriOrId = nextReq.tuneUriOrId,
+                            voiceSource = nextReq.voiceSource,
+                            customRecordingPath = nextReq.recordingPath,
+                            spokenText = nextReq.speech,
+                            language = nextReq.language,
+                            audioSettings = audioSettings,
+                            ignoreSilentCheck = false,
+                            fallbackText = nextReq.fallbackSpeech,
+                            isInAppPreview = false,
+                            isCriticalPriority = nextReq.isHighPriority
+                        )
+
+                        // If Agnihotra arrived mid-speech and preempted this Nadi/Swara announcement,
+                        // replay it once cleanly AFTER the Agnihotra mantras finish.
+                        if (!nextReq.isHighPriority &&
+                            !nextReq.hasRetriedAfterPreemption &&
+                            audioController.isCriticalPlaybackOrGuardActive()
+                        ) {
+                            reenqueueAfterPreemption = nextReq.copy(hasRetriedAfterPreemption = true)
+                        }
+                    }
+                }
+
+                val retryReq = reenqueueAfterPreemption
+                if (retryReq != null) {
+                    synchronized(lifecycleLock) {
+                        pendingQueue.addLast(retryReq)
+                        activeTasks.incrementAndGet()
+                    }
+                    launchQueueDrain()
                 }
             } finally {
                 synchronized(lifecycleLock) {
                     val remaining = activeTasks.decrementAndGet()
-                    if (remaining <= 0 && latestStartId == startId) {
+                    if (remaining <= 0) {
                         runCatching {
                             if (wakeLock?.isHeld == true) {
                                 wakeLock?.release()
@@ -189,16 +284,14 @@ class VedicAnnouncementService : Service() {
                         runCatching {
                             ServiceCompat.stopForeground(
                                 this@VedicAnnouncementService,
-                                ServiceCompat.STOP_FOREGROUND_DETACH
+                                ServiceCompat.STOP_FOREGROUND_REMOVE
                             )
                         }
-                        stopSelf(startId)
+                        stopSelf(latestStartId)
                     }
                 }
             }
         }
-
-        return START_NOT_STICKY
     }
 
     override fun onDestroy() {

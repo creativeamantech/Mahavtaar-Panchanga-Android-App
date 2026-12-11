@@ -60,6 +60,17 @@ interface UserPreferencesRepository {
     suspend fun setPinnedHomeModules(moduleKeys: List<String>) = Unit
     suspend fun setWidgetGlassStyle(style: com.mahavtaar.panchanga.domain.model.WidgetGlassStyle) = Unit
     suspend fun setWidgetOpacity(opacity: Float) = Unit
+    suspend fun setAgnihotraAlertsEnabled(enabled: Boolean) = Unit
+    suspend fun setAgnihotraReminderMinutes(minutes: Set<Int>) = Unit
+    suspend fun setAgnihotraKeepScreenOn(enabled: Boolean) = Unit
+    suspend fun setSwaraCalendarSelection(calendarId: String?, calendarName: String?) = Unit
+    suspend fun setSwaraCalendarSyncMode(mode: com.mahavtaar.panchanga.domain.model.SwaraCalendarSyncMode) = Unit
+    suspend fun setSwaraCalendarEvents(events: Set<com.mahavtaar.panchanga.domain.model.SwaraCalendarEventType>) = Unit
+    suspend fun setSwaraCalendarReminderMinutes(minutes: Int) = Unit
+    suspend fun setNavtaraFeedbackReminderEnabled(enabled: Boolean) = Unit
+    suspend fun setLastDismissedNavtaraFeedbackKey(key: String) = Unit
+    suspend fun setBphsConfig(config: com.mahavtaar.panchanga.domain.model.BphsCalculationConfig) = Unit
+    suspend fun setDefaultKundliChartId(chartId: Long?) = Unit
     suspend fun updateNotificationSettings(
         notifySunrise: Boolean? = null,
         notifySunset: Boolean? = null,
@@ -136,8 +147,16 @@ interface AstrologyRepository {
     ): List<com.mahavtaar.panchanga.domain.model.AnnualFestivalItem>
 
     suspend fun computeKundli(
-        input: com.mahavtaar.panchanga.domain.model.KundliBirthInput
+        input: com.mahavtaar.panchanga.domain.model.KundliBirthInput,
+        bphsConfig: com.mahavtaar.panchanga.domain.model.BphsCalculationConfig = com.mahavtaar.panchanga.domain.model.BphsCalculationConfig(),
+        targetDate: LocalDate = LocalDate.now()
     ): com.mahavtaar.panchanga.domain.model.KundliReport
+
+    fun computeNashtaJataka(
+        location: CityLocation,
+        ayanamsha: CoordinateSelection,
+        queryTimestampMs: Long = System.currentTimeMillis()
+    ): com.mahavtaar.panchanga.domain.model.NashtaJatakaResult
 
     fun computeGunaMilan(
         boyName: String,
@@ -158,6 +177,67 @@ interface AstrologyRepository {
         transitDate: LocalDate,
         ayanamsha: CoordinateSelection
     ): com.mahavtaar.panchanga.domain.model.GocharReport
+
+    suspend fun computeDateDependentBphs(
+        report: com.mahavtaar.panchanga.domain.model.KundliReport,
+        targetDate: LocalDate
+    ): com.mahavtaar.panchanga.domain.model.KundliReport
+
+    fun expandVimshottariSubLevel(
+        parent: com.mahavtaar.panchanga.domain.model.DashaSubLevelNode,
+        targetTimestampMs: Long
+    ): List<com.mahavtaar.panchanga.domain.model.DashaSubLevelNode>
+
+    fun evaluateDetailedDashaPair(
+        report: com.mahavtaar.panchanga.domain.model.KundliReport,
+        mahaId: String,
+        antarId: String
+    ): com.mahavtaar.panchanga.domain.model.DetailedAntardashaPhala
+
+    fun computeSudarshanaForDate(
+        report: com.mahavtaar.panchanga.domain.model.KundliReport,
+        targetDate: LocalDate
+    ): Pair<com.mahavtaar.panchanga.domain.model.SudarshanaChakraState, List<com.mahavtaar.panchanga.domain.model.SudarshanaHouseTripleVerdict>>
+
+    fun computeBtrSnapshot(
+        input: com.mahavtaar.panchanga.domain.model.KundliBirthInput,
+        offsetSeconds: Int,
+        lifeEventYear: Int? = null
+    ): com.mahavtaar.panchanga.domain.model.BtrRectificationSnapshot
+
+    fun computeInteractiveNashtaJataka(
+        location: CityLocation,
+        ayanamsha: CoordinateSelection,
+        queryTimestampMs: Long,
+        directionIndex: Int,
+        aksharaIndex: Int,
+        limbIndex: Int
+    ): com.mahavtaar.panchanga.domain.model.NashtaJatakaResult
+
+    fun computeShantiVidhiWithCircumstances(
+        report: com.mahavtaar.panchanga.domain.model.KundliReport,
+        flags: com.mahavtaar.panchanga.domain.model.BirthCircumstanceFlags
+    ): List<com.mahavtaar.panchanga.domain.model.ShantiVidhiProtocol>
+
+    suspend fun computeNatalDailyOverlay(
+        savedChart: com.mahavtaar.panchanga.domain.model.SavedKundliChart,
+        targetDate: LocalDate,
+        ayanamsha: CoordinateSelection
+    ): com.mahavtaar.panchanga.domain.model.NatalDailyOverlay
+
+    suspend fun computeBphsKundliMilan(
+        groomInput: com.mahavtaar.panchanga.domain.model.KundliBirthInput,
+        brideInput: com.mahavtaar.panchanga.domain.model.KundliBirthInput,
+        bphsConfig: com.mahavtaar.panchanga.domain.model.BphsCalculationConfig = com.mahavtaar.panchanga.domain.model.BphsCalculationConfig()
+    ): com.mahavtaar.panchanga.domain.model.BphsKundliMilanReport
+
+    suspend fun computeMonthlyKakshyaCalendar(
+        report: com.mahavtaar.panchanga.domain.model.KundliReport,
+        year: Int,
+        month: Int
+    ): List<com.mahavtaar.panchanga.domain.model.MonthlyKakshyaDay>
+
+    fun getBphsGlossary(): List<com.mahavtaar.panchanga.domain.model.BphsGlossaryEntry>
 
     fun evaluateNakshatraSwaraAlignment(
         paksha: String,

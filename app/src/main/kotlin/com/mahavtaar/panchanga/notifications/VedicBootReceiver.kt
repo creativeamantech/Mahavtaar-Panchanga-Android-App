@@ -23,11 +23,16 @@ class VedicBootReceiver : BroadcastReceiver() {
     lateinit var liveRunningNotificationManager: LiveRunningNotificationManager
 
     override fun onReceive(context: Context, intent: Intent) {
+        handleReceive(context, intent)
+    }
+
+    internal fun handleReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (
             action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_TIME_CHANGED ||
             action == Intent.ACTION_TIMEZONE_CHANGED ||
+            action == Intent.ACTION_DATE_CHANGED ||
             action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
         ) {
             notificationScheduler.ensureDailySchedule()

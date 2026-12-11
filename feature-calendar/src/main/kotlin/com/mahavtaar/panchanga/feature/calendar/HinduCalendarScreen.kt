@@ -56,6 +56,7 @@ import com.mahavtaar.panchanga.domain.model.MonthSystem
 import com.mahavtaar.panchanga.domain.model.MonthlyCalendarDay
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
 import com.mahavtaar.panchanga.ui.components.ColorDot
+import com.mahavtaar.panchanga.ui.components.CompactDateSwitcherBar
 import com.mahavtaar.panchanga.ui.components.ErrorStateCard
 import com.mahavtaar.panchanga.ui.components.InspectorBottomSheetFrame
 import com.mahavtaar.panchanga.ui.components.LanguageTogglePill
@@ -123,6 +124,16 @@ fun HinduCalendarScreen(
                         )
                         LanguageTogglePill(onToggleLanguage = viewModel::toggleLanguage)
                     }
+
+                    CompactDateSwitcherBar(
+                        selectedDate = state.selectedDate,
+                        onPreviousDay = viewModel::onPreviousDay,
+                        onNextDay = viewModel::onNextDay,
+                        onSelectToday = viewModel::jumpToToday,
+                        onSelectDate = viewModel::onSelectDate,
+                        timezoneId = state.preferences.selectedLocation.timezone,
+                        tagPrefix = "calendar_date"
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

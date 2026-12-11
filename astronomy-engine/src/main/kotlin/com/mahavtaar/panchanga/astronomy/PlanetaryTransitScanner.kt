@@ -22,6 +22,14 @@ import kotlin.math.roundToInt
  */
 object PlanetaryTransitScanner {
 
+    /**
+     * Classical Swara Yoga Gochar rule:
+     * When a planetary Gochar (transit) begins at exact ingress (`timestampMs`),
+     * the NEW entering Gochar's Nadi runs for 1 hour (`[timestampMs, timestampMs + 1 hr]`),
+     * never the exiting/ending sign's Nadi.
+     */
+    const val GOCHAR_SWARA_DURATION_MS: Long = 3_600_000L
+
     private data class GrahaSpec(
         val id: String,
         val name: String,
@@ -95,7 +103,14 @@ object PlanetaryTransitScanner {
             val degInRasi = sidLon % 30.0
             val nakIdx = floor(sidLon / (360.0 / 27.0)).toInt().coerceIn(0, 26)
             val pada = floor((sidLon % (360.0 / 27.0)) / (360.0 / 108.0)).toInt().coerceIn(0, 3) + 1
-            val progressPercent = ((degInRasi / 30.0) * 100.0).roundToInt().coerceIn(0, 100)
+            val isLunarNode = spec.id == "rahu" || spec.id == "ketu"
+            val effectiveDeg = if (isLunarNode) (30.0 - degInRasi) else degInRasi
+            val progressPercent = ((effectiveDeg / 30.0) * 100.0).roundToInt().coerceIn(0, 100)
+            val nextRasiNumber = if (isLunarNode) {
+                ((rasiIdx - 1 + 12) % 12) + 1
+            } else {
+                ((rasiIdx + 1) % 12) + 1
+            }
 
             var isCombust = false
             var combustDist: Double? = null
@@ -122,6 +137,7 @@ object PlanetaryTransitScanner {
                 siderealLongitude = sidLon,
                 rasi = SanskritNamesCatalog.zodiac[rasiIdx] ?: "meṣa",
                 rasiNumber = rasiIdx + 1,
+                nextRasiNumber = nextRasiNumber,
                 degreesInRasi = TimeFormatters.formatDegreesDMS(degInRasi),
                 degreesInRasiNum = degInRasi,
                 progressPercent = progressPercent,
@@ -149,8 +165,9 @@ object PlanetaryTransitScanner {
         val events = mutableListOf<PlanetTransitionEvent>()
 
         val nakSpan = 360.0 / 27.0
+        val scanStartMs = baseMs - GOCHAR_SWARA_DURATION_MS
         for (g in grahas) {
-            var curMs = baseMs
+            var curMs = scanStartMs
             var prevMs = curMs
             val initLon = AyanamshaAndSolvers.getBodySiderealLongitude(g.id, Time.fromMillisecondsSince1970(curMs), ayanamshaKey)
             var prevRasi = floor(initLon / 30.0).toInt().coerceIn(0, 11)
@@ -222,7 +239,19 @@ object PlanetaryTransitScanner {
                     val toEn = SanskritNamesCatalog.zodiacEnglish[toRasi]
                     val fromSa = SanskritNamesCatalog.zodiacDevanagari[prevRasi]
                     val toSa = SanskritNamesCatalog.zodiacDevanagari[toRasi]
-                    val isToday = high in baseMs..nextSunriseMs
+                    val gocharEndMs = high + GOCHAR_SWARA_DURATION_MS
+                    val isToday = (high in baseMs..nextSunriseMs) || (gocharEndMs in baseMs..nextSunriseMs)
+                    val toRasiNum = toRasi + 1
+                    val fromRasiNum = prevRasi + 1
+                    val gocharNadi = SwaraYogaEngine.getRasiNadi(toRasiNum)
+                    val gocharSwaraWindow = TimingInterval(
+                        start = TimeFormatters.format24HourHMS(high, timeZone),
+                        end = TimeFormatters.format24HourHMS(gocharEndMs, timeZone),
+                        startTimeMs = high,
+                        endTimeMs = gocharEndMs,
+                        name = "Gochar Nadi (1 Hr)",
+                        isAuspicious = true
+                    )
 
                     events.add(
                         PlanetTransitionEvent(
@@ -242,6 +271,10 @@ object PlanetaryTransitScanner {
                             toValue = toEn,
                             fromSanskrit = fromSa,
                             toSanskrit = toSa,
+                            fromRasiNumber = fromRasiNum,
+                            toRasiNumber = toRasiNum,
+                            gocharNadi = gocharNadi,
+                            gocharSwaraWindow = gocharSwaraWindow,
                             specialName = specialName,
                             punyaKala = punyaKala,
                             mahaPunyaKala = mahaPunyaKala,
@@ -280,7 +313,17 @@ object PlanetaryTransitScanner {
                     ).toInt().coerceIn(0, 26)
                     val fromNakName = SanskritNamesCatalog.nakshatras[prevNak + 1] ?: "Aśvinī"
                     val toNakName = SanskritNamesCatalog.nakshatras[toNak + 1] ?: "Aśvinī"
-                    val isToday = high in baseMs..nextSunriseMs
+                    val gocharEndMs = high + GOCHAR_SWARA_DURATION_MS
+                    val isToday = (high in baseMs..nextSunriseMs) || (gocharEndMs in baseMs..nextSunriseMs)
+                    val gocharNadi = SwaraYogaEngine.getNakshatraStartNadi(toNak + 1)
+                    val gocharSwaraWindow = TimingInterval(
+                        start = TimeFormatters.format24HourHMS(high, timeZone),
+                        end = TimeFormatters.format24HourHMS(gocharEndMs, timeZone),
+                        startTimeMs = high,
+                        endTimeMs = gocharEndMs,
+                        name = "Nakshatra Gochar Nadi (1 Hr)",
+                        isAuspicious = true
+                    )
                     events.add(
                         PlanetTransitionEvent(
                             id = "${g.id}-nak-$high",
@@ -299,6 +342,8 @@ object PlanetaryTransitScanner {
                             toValue = toNakName,
                             fromSanskrit = fromNakName,
                             toSanskrit = toNakName,
+                            gocharNadi = gocharNadi,
+                            gocharSwaraWindow = gocharSwaraWindow,
                             description = "${g.sanskritName} enters $toNakName Nakṣatra from $fromNakName."
                         )
                     )

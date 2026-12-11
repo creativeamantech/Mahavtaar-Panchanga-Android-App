@@ -49,7 +49,15 @@ import com.mahavtaar.panchanga.ui.theme.LocalVedicColors
 internal fun KundliChartsSection(
     report: KundliReport,
     chartStyle: KundliChartStyle,
-    onStyleChange: (KundliChartStyle) -> Unit
+    transitDate: java.time.LocalDate = java.time.LocalDate.now(),
+    onStyleChange: (KundliChartStyle) -> Unit,
+    sudarshanaOverride: com.mahavtaar.panchanga.domain.model.SudarshanaChakraState? = null,
+    sudarshanaVerdictsOverride: List<com.mahavtaar.panchanga.domain.model.SudarshanaHouseTripleVerdict>? = null,
+    sudarshanaSelectedHouse: Int = 1,
+    sudarshanaDateLabel: String = "",
+    onStepSudarshana: (Int, Int, Int) -> Unit = { _, _, _ -> },
+    onResetSudarshanaDate: () -> Unit = {},
+    onSelectSudarshanaHouse: (Int) -> Unit = {}
 ) {
     val lang = LocalAppLanguage.current
     val strings = LocalStrings.current
@@ -112,6 +120,29 @@ internal fun KundliChartsSection(
             )
         }
 
+        BphsChalitAndDualWheelCard(
+            report = report,
+            chartStyle = chartStyle,
+            transitDate = transitDate,
+            lang = lang
+        )
+
+        val activeSud = sudarshanaOverride ?: report.bphs?.sudarshanaChakra
+        if (activeSud != null) {
+            SudarshanaChakraCard(report = report, sudarshana = activeSud)
+            BphsInteractiveSudarshanaControls(
+                sudarshana = activeSud,
+                verdicts = sudarshanaVerdictsOverride ?: report.bphs?.extended?.sudarshanaHouseVerdicts.orEmpty(),
+                selectedHouse = sudarshanaSelectedHouse,
+                dateLabel = sudarshanaDateLabel,
+                onStep = onStepSudarshana,
+                onResetDate = onResetSudarshanaDate,
+                onSelectHouse = onSelectSudarshanaHouse
+            )
+        }
+
+        BhavaChalitAndSpecialLagnasCards(report = report)
+
         if (report.housesD1.isNotEmpty()) {
             PanchangaCard {
                 SectionHeader(ext.bhavaPlacementsTitle)
@@ -166,74 +197,91 @@ internal fun KundliPlanetsSection(report: KundliReport) {
 }
 
 @Composable
-internal fun KundliDashaSection(report: KundliReport) {
+internal fun KundliDashaSection(
+    report: KundliReport,
+    expandedSubLevels: Map<String, List<com.mahavtaar.panchanga.domain.model.DashaSubLevelNode>> = emptyMap(),
+    selectedDetailedPair: com.mahavtaar.panchanga.domain.model.DetailedAntardashaPhala? = null,
+    onToggleSubLevel: (com.mahavtaar.panchanga.domain.model.DashaSubLevelNode) -> Unit = {},
+    onInspectPair: (String, String) -> Unit = { _, _ -> }
+) {
     val lang = LocalAppLanguage.current
     val strings = LocalStrings.current
     val ext = LocalExtendedStrings.current
     var expandedMaha by remember { mutableStateOf(report.vimshottariDashas.firstOrNull { it.isCurrent }?.planetId) }
     var expandedAntar by remember { mutableStateOf<String?>(null) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        PanchangaCard(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)) {
-            Text(strings.currentDashaLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(if (lang == AppLanguage.HINDI) report.currentMahadashaLabelHi else report.currentMahadashaLabelEn, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            val balance = if (lang == AppLanguage.HINDI) report.birthBalanceHi else report.birthBalanceEn
-            if (balance.isNotBlank()) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        BphsExtendedDashaExplorerCard(
+            report = report,
+            expandedSubLevels = expandedSubLevels,
+            selectedDetailedPair = selectedDetailedPair,
+            onToggleSubLevel = onToggleSubLevel,
+            onInspectPair = onInspectPair
+        )
+        BphsKalachakraGatiVisualizerCard(report = report, lang = lang)
+        BphsMultiDashaPanel(report = report) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PanchangaCard(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)) {
+                Text(strings.currentDashaLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("${ext.birthDashaBalanceLabel}: $balance", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (lang == AppLanguage.HINDI) report.currentMahadashaLabelHi else report.currentMahadashaLabelEn, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                val balance = if (lang == AppLanguage.HINDI) report.birthBalanceHi else report.birthBalanceEn
+                if (balance.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text("${ext.birthDashaBalanceLabel}: $balance", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-        }
 
-        report.vimshottariDashas.forEach { maha ->
-            val isExpanded = expandedMaha == maha.planetId
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (maha.isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(if (maha.isCurrent) 1.5.dp else 1.dp, if (maha.isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { expandedMaha = if (isExpanded) null else maha.planetId }
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${if (lang == AppLanguage.HINDI) maha.planetNameHi else maha.planetNameEn} (${maha.durationYears}y)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("${maha.startDate} – ${maha.endDate}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            report.vimshottariDashas.forEach { maha ->
+                val isExpanded = expandedMaha == maha.planetId
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (maha.isCurrent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(if (maha.isCurrent) 1.5.dp else 1.dp, if (maha.isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { expandedMaha = if (isExpanded) null else maha.planetId }
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${if (lang == AppLanguage.HINDI) maha.planetNameHi else maha.planetNameEn} (${maha.durationYears}y)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("${maha.startDate} – ${maha.endDate}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (maha.isCurrent) StatusPill(strings.active, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
                         }
-                        if (maha.isCurrent) StatusPill(strings.active, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
-                    }
 
-                    if (isExpanded) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        maha.antardashas.forEach { antar ->
-                            val antarKey = "${maha.planetId}_${antar.planetId}"
-                            val antarOpen = expandedAntar == antarKey || (expandedAntar == null && antar.isCurrent)
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { expandedAntar = if (antarOpen) null else antarKey }
-                                    .padding(vertical = 6.dp)
-                            ) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(
-                                        text = if (lang == AppLanguage.HINDI) "${maha.planetNameHi} / ${antar.planetNameHi}" else "${maha.planetNameEn} / ${antar.planetNameEn}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = if (antar.isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (antar.isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text("${antar.startDate} – ${antar.endDate}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                if (antarOpen && antar.pratyantardashas.isNotEmpty()) {
-                                    Column(modifier = Modifier.padding(start = 14.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        antar.pratyantardashas.forEach { prat ->
-                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text(
-                                                    text = "↳ ${if (lang == AppLanguage.HINDI) prat.planetNameHi else prat.planetNameEn} (${prat.durationDays}d)",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (prat.isCurrent) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    fontWeight = if (prat.isCurrent) FontWeight.Bold else FontWeight.Normal
-                                                )
-                                                Text("${prat.startDate} – ${prat.endDate}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (isExpanded) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            maha.antardashas.forEach { antar ->
+                                val antarKey = "${maha.planetId}_${antar.planetId}"
+                                val antarOpen = expandedAntar == antarKey || (expandedAntar == null && antar.isCurrent)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { expandedAntar = if (antarOpen) null else antarKey }
+                                        .padding(vertical = 6.dp)
+                                ) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text(
+                                            text = if (lang == AppLanguage.HINDI) "${maha.planetNameHi} / ${antar.planetNameHi}" else "${maha.planetNameEn} / ${antar.planetNameEn}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = if (antar.isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (antar.isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text("${antar.startDate} – ${antar.endDate}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (antarOpen && antar.pratyantardashas.isNotEmpty()) {
+                                        Column(modifier = Modifier.padding(start = 14.dp, top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            antar.pratyantardashas.forEach { prat ->
+                                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                    Text(
+                                                        text = "↳ ${if (lang == AppLanguage.HINDI) prat.planetNameHi else prat.planetNameEn} (${prat.durationDays}d)",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (prat.isCurrent) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        fontWeight = if (prat.isCurrent) FontWeight.Bold else FontWeight.Normal
+                                                    )
+                                                    Text("${prat.startDate} – ${prat.endDate}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
                                             }
                                         }
                                     }
@@ -244,6 +292,7 @@ internal fun KundliDashaSection(report: KundliReport) {
                 }
             }
         }
+    }
     }
 }
 
@@ -267,21 +316,53 @@ internal fun KundliVargasSection(
             Spacer(modifier = Modifier.height(10.dp))
             KundliChartCanvas(lagnaSignIndex = selected.lagnaSignIndex, planets = report.planets, planetSignsOverride = selected.planetSigns, chartStyle = chartStyle, centerTitle = selected.code)
         }
+        BphsVargaDomainAndRashiDrishtiCard(report = report, selectedVargaCode = selected.code)
+        VimshopakaAndD60DeityCard(report)
     }
 }
 
 @Composable
 internal fun GunaMilanSection(
     state: KundliUiState,
-    onUpdate: (String, Int, Int, Int, Boolean, String, Int, Int, Int, Boolean) -> Unit
+    onUpdate: (String, Int, Int, Int, Boolean, String, Int, Int, Int, Boolean) -> Unit,
+    onOpenKundliMilanStudio: () -> Unit = {}
 ) {
     val lang = LocalAppLanguage.current
     val strings = LocalStrings.current
     val ext = LocalExtendedStrings.current
     val vedic = LocalVedicColors.current
     val report = state.gunaMilanReport
+    val isHi = lang == AppLanguage.HINDI
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PanchangaCard(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isHi) "BPHS 2-कुण्डली विवाह मिलान स्टूडियो" else "BPHS 2-Chart Vivaha Kundli Milan",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (isHi) "सहेजी गई 2 कुण्डलियों से 36-गुण, त्रि-अक्ष मांगलिक, D9/उपपद व 10-वर्षीय दशा सन्धि मिलान करें।"
+                        else "Compare 2 saved charts with 36-Guna, 3-Axis Manglik, D9/Upapada synastry & 10-year Dasha Sandhi.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                TextButton(
+                    onClick = onOpenKundliMilanStudio,
+                    modifier = Modifier.testTag("guna_milan_open_2chart_studio")
+                ) {
+                    Text(if (isHi) "खोलें" else "Open")
+                }
+            }
+        }
         PanchangaCard {
             Text(strings.groomSectionTitle, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             Spacer(modifier = Modifier.height(6.dp))

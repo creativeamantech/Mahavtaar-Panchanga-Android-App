@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.mahavtaar.panchanga.domain.model.AgnihotraMantraCatalog
 import com.mahavtaar.panchanga.domain.model.AlertAudioSettings
 import com.mahavtaar.panchanga.domain.model.AlertDeliveryMode
 import com.mahavtaar.panchanga.domain.model.AppLanguage
@@ -22,6 +23,7 @@ import com.mahavtaar.panchanga.domain.model.VoiceSourceType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -29,6 +31,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -54,6 +57,23 @@ class VedicVoiceAudioController @Inject constructor(
 
     @Volatile
     private var ttsReady: Boolean = false
+
+    @Volatile
+    private var isCriticalPlaybackActive: Boolean = false
+
+    @Volatile
+    private var criticalGuardUntilMs: Long = 0L
+
+    private val pendingCriticalCount = AtomicInteger(0)
+
+    @Volatile
+    private var activeNormalTuneDone: CompletableDeferred<Unit>? = null
+
+    @Volatile
+    private var activeNormalUtteranceDone: CompletableDeferred<Boolean>? = null
+
+    @Volatile
+    private var normalPlaybackPreempted: Boolean = false
 
     private var activeRecorder: MediaRecorder? = null
     private var activeRecordingFile: File? = null
@@ -123,6 +143,65 @@ class VedicVoiceAudioController @Inject constructor(
         }
         mediaPlayer = null
         runCatching { tts?.stop() }
+    }
+
+    /**
+     * Reserves a protected audio guard window around exact-time Agnihotra sunrise/sunset mantras
+     * so late-arriving non-critical alerts or Sub-Tattva chimes cannot interrupt or steal audio focus.
+     */
+    fun activateCriticalAgnihotraGuard(durationMs: Long = 60_000L, nowMs: Long = System.currentTimeMillis()) {
+        val target = nowMs + durationMs.coerceAtLeast(1_000L)
+        if (target > criticalGuardUntilMs) {
+            criticalGuardUntilMs = target
+        }
+    }
+
+    /**
+     * Releases any remaining guard window after critical Agnihotra mantras finish speaking.
+     */
+    fun clearCriticalAgnihotraGuard() {
+        criticalGuardUntilMs = 0L
+    }
+
+    /**
+     * True while an exact Agnihotra mantra is actively speaking, queued for immediate playback,
+     * or inside its active guard window.
+     */
+    fun isCriticalPlaybackOrGuardActive(nowMs: Long = System.currentTimeMillis()): Boolean =
+        isCriticalPlaybackActive || pendingCriticalCount.get() > 0 || nowMs < criticalGuardUntilMs
+
+    /**
+     * Pre-warms Android's offline TTS binder and selects the target locale (Hindi for Agnihotra)
+     * without emitting any sound so exact-time 00:00:00 mantras start with minimal latency.
+     */
+    suspend fun warmUpTts(language: AppLanguage = AppLanguage.HINDI): Boolean {
+        val engine = ensureTtsReady() ?: return false
+        return withContext(Dispatchers.Main) {
+            selectLocaleAndText(
+                engine = engine,
+                primaryText = "स्वा-हा",
+                fallbackText = null,
+                language = language,
+                preferSanskrit = language == AppLanguage.HINDI
+            ).isNotBlank()
+        }
+    }
+
+    /**
+     * Immediately interrupts any ongoing non-critical tune or TTS announcement (e.g. Swara or Hora)
+     * so a time-critical exact Agnihotra offering mantra acquires the audio channel with zero delay.
+     * Never interrupts an already-running critical Agnihotra mantra sequence.
+     */
+    fun preemptNormalPlayback() {
+        if (isCriticalPlaybackActive) return
+        normalPlaybackPreempted = true
+        stopAllPlayback()
+        activeNormalTuneDone?.let { deferred ->
+            if (!deferred.isCompleted) deferred.complete(Unit)
+        }
+        activeNormalUtteranceDone?.let { deferred ->
+            if (!deferred.isCompleted) deferred.complete(true)
+        }
     }
 
     fun playTunePreview(
@@ -211,41 +290,114 @@ class VedicVoiceAudioController @Inject constructor(
         pitch: Float,
         fallbackText: String? = null,
         isInAppPreview: Boolean = false,
-        respectSilentAndDnd: Boolean = true
+        respectSilentAndDnd: Boolean = true,
+        isCriticalPriority: Boolean = false
     ) {
         if (text.isBlank() && fallbackText.isNullOrBlank()) return
+        if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) return
         val primaryEngine = ensureTtsReady() ?: return
+        // Re-check after cold TTS initialization so a normal Nadi/Swara alert can NEVER slip past
+        // a critical Agnihotra preemption that arrived while TTS was binding.
+        if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) return
         val (attrs, streamType) = resolveAudioConfig(isInAppPreview, respectSilentAndDnd)
-        val focusReq = requestTransientFocus(attrs)
+        val focusReq = requestTransientFocus(attrs, exclusive = isCriticalPriority)
 
         try {
-            val spokeFirstAttempt = speakOnceWithEngine(
-                engine = primaryEngine,
-                primaryText = text,
-                fallbackText = fallbackText,
-                language = language,
-                speechRate = speechRate,
-                pitch = pitch,
-                attrs = attrs,
-                streamType = streamType
-            )
-            if (!spokeFirstAttempt) {
-                // Re-initialize once if a stale binder returned TextToSpeech.ERROR
-                ttsReady = false
-                runCatching { primaryEngine.shutdown() }
-                if (tts === primaryEngine) tts = null
-                val reinitEngine = ensureTtsReady()
-                if (reinitEngine != null) {
-                    speakOnceWithEngine(
-                        engine = reinitEngine,
-                        primaryText = text,
-                        fallbackText = fallbackText,
+            if (text.contains(AgnihotraMantraCatalog.SEQUENCE_DELIMITER)) {
+                val isAgnihotraMantra = AgnihotraMantraCatalog.isAgnihotraMantraSequence(text)
+                val effectiveRate = if (isAgnihotraMantra) {
+                    minOf(speechRate, AgnihotraMantraCatalog.DEVOTIONAL_SPEECH_RATE)
+                } else {
+                    speechRate
+                }
+                val effectivePitch = if (isAgnihotraMantra) {
+                    minOf(pitch, AgnihotraMantraCatalog.DEVOTIONAL_SPEECH_PITCH)
+                } else {
+                    pitch
+                }
+                val segments = text.split(AgnihotraMantraCatalog.SEQUENCE_DELIMITER)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                var activeEngine = primaryEngine
+                var spokeAny = false
+                for (segment in segments) {
+                    if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) break
+                    if (segment == AgnihotraMantraCatalog.OFFERING_BREAK_MARKER) {
+                        if (!isAgnihotraMantra && spokeAny) delay(1_200L)
+                        continue
+                    }
+                    if (spokeAny) {
+                        delay(if (isAgnihotraMantra) AgnihotraMantraCatalog.MANTRA_LINE_PAUSE_MS else 500L)
+                    }
+                    val spokenSegment = if (isAgnihotraMantra) {
+                        AgnihotraMantraCatalog.formatForSanskritTts(segment)
+                    } else {
+                        segment
+                    }
+                    val ok = speakOnceWithEngine(
+                        engine = activeEngine,
+                        primaryText = spokenSegment,
+                        fallbackText = null,
                         language = language,
-                        speechRate = speechRate,
-                        pitch = pitch,
+                        speechRate = effectiveRate,
+                        pitch = effectivePitch,
                         attrs = attrs,
-                        streamType = streamType
+                        streamType = streamType,
+                        isCriticalPriority = isCriticalPriority,
+                        preferSanskrit = isAgnihotraMantra
                     )
+                    if (!ok && (isCriticalPriority || !normalPlaybackPreempted)) {
+                        ttsReady = false
+                        runCatching { activeEngine.shutdown() }
+                        if (tts === activeEngine) tts = null
+                        val reinitEngine = ensureTtsReady() ?: break
+                        activeEngine = reinitEngine
+                        speakOnceWithEngine(
+                            engine = activeEngine,
+                            primaryText = spokenSegment,
+                            fallbackText = null,
+                            language = language,
+                            speechRate = effectiveRate,
+                            pitch = effectivePitch,
+                            attrs = attrs,
+                            streamType = streamType,
+                            isCriticalPriority = isCriticalPriority,
+                            preferSanskrit = isAgnihotraMantra
+                        )
+                    }
+                    spokeAny = true
+                }
+            } else {
+                val spokeFirstAttempt = speakOnceWithEngine(
+                    engine = primaryEngine,
+                    primaryText = text,
+                    fallbackText = fallbackText,
+                    language = language,
+                    speechRate = speechRate,
+                    pitch = pitch,
+                    attrs = attrs,
+                    streamType = streamType,
+                    isCriticalPriority = isCriticalPriority
+                )
+                if (!spokeFirstAttempt && (isCriticalPriority || (!normalPlaybackPreempted && !isCriticalPlaybackOrGuardActive()))) {
+                    // Re-initialize once if a stale binder returned TextToSpeech.ERROR
+                    ttsReady = false
+                    runCatching { primaryEngine.shutdown() }
+                    if (tts === primaryEngine) tts = null
+                    val reinitEngine = ensureTtsReady()
+                    if (reinitEngine != null) {
+                        speakOnceWithEngine(
+                            engine = reinitEngine,
+                            primaryText = text,
+                            fallbackText = fallbackText,
+                            language = language,
+                            speechRate = speechRate,
+                            pitch = pitch,
+                            attrs = attrs,
+                            streamType = streamType,
+                            isCriticalPriority = isCriticalPriority
+                        )
+                    }
                 }
             }
         } finally {
@@ -261,17 +413,29 @@ class VedicVoiceAudioController @Inject constructor(
         speechRate: Float,
         pitch: Float,
         attrs: AudioAttributes,
-        streamType: Int
+        streamType: Int,
+        isCriticalPriority: Boolean = false,
+        preferSanskrit: Boolean = false
     ): Boolean {
+        if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) {
+            return false
+        }
         val done = CompletableDeferred<Boolean>()
+        if (!isCriticalPriority) {
+            activeNormalUtteranceDone = done
+        }
         val utteranceId = "vedic_${UUID.randomUUID()}"
 
         val queueStatus = withContext(Dispatchers.Main) {
+            if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) {
+                return@withContext TextToSpeech.ERROR
+            }
             val textToSpeak = selectLocaleAndText(
                 engine = engine,
                 primaryText = primaryText,
                 fallbackText = fallbackText,
-                language = language
+                language = language,
+                preferSanskrit = preferSanskrit
             )
             if (textToSpeak.isBlank()) return@withContext TextToSpeech.ERROR
 
@@ -294,20 +458,34 @@ class VedicVoiceAudioController @Inject constructor(
             val params = Bundle().apply {
                 putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, streamType)
             }
+            if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) {
+                return@withContext TextToSpeech.ERROR
+            }
             engine.speak(textToSpeak, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
         }
 
         if (queueStatus != TextToSpeech.SUCCESS) {
+            if (activeNormalUtteranceDone === done) activeNormalUtteranceDone = null
             return false
         }
-        return withTimeoutOrNull(14_000L) { done.await() } ?: true
+        if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) {
+            runCatching { engine.stop() }
+            if (activeNormalUtteranceDone === done) activeNormalUtteranceDone = null
+            return false
+        }
+        return try {
+            withTimeoutOrNull(14_000L) { done.await() } ?: true
+        } finally {
+            if (activeNormalUtteranceDone === done) activeNormalUtteranceDone = null
+        }
     }
 
     private fun selectLocaleAndText(
         engine: TextToSpeech,
         primaryText: String,
         fallbackText: String?,
-        language: AppLanguage
+        language: AppLanguage,
+        preferSanskrit: Boolean = false
     ): String {
         fun tryLocales(locales: List<Locale>): Boolean {
             for (loc in locales) {
@@ -323,10 +501,21 @@ class VedicVoiceAudioController @Inject constructor(
             Locale.ENGLISH,
             Locale.getDefault()
         )
+        val sanskritAndHindiLocales = listOf(
+            Locale.forLanguageTag("sa-IN"),
+            Locale.forLanguageTag("sa"),
+            Locale.forLanguageTag("hi-IN"),
+            Locale.forLanguageTag("hi")
+        )
         val hindiLocales = listOf(
             Locale.forLanguageTag("hi-IN"),
             Locale.forLanguageTag("hi")
         )
+
+        if (preferSanskrit) {
+            tryLocales(sanskritAndHindiLocales)
+            return primaryText
+        }
 
         return if (language == AppLanguage.HINDI) {
             if (primaryText.isNotBlank() && tryLocales(hindiLocales)) {
@@ -360,44 +549,98 @@ class VedicVoiceAudioController @Inject constructor(
         audioSettings: AlertAudioSettings,
         ignoreSilentCheck: Boolean = false,
         fallbackText: String? = null,
-        isInAppPreview: Boolean = ignoreSilentCheck
+        isInAppPreview: Boolean = ignoreSilentCheck,
+        isCriticalPriority: Boolean = false
     ) {
         if (deliveryMode == AlertDeliveryMode.SILENT_BANNER) return
         if (!ignoreSilentCheck && shouldSuppressForDeviceAudioState(audioSettings)) return
 
-        playbackMutex.withLock {
-            val (attrs, _) = resolveAudioConfig(isInAppPreview, audioSettings.respectSilentAndDnd)
+        if (isCriticalPriority) {
+            pendingCriticalCount.incrementAndGet()
+            activateCriticalAgnihotraGuard(60_000L)
+            preemptNormalPlayback()
+        } else if (isCriticalPlaybackOrGuardActive()) {
+            // Yield immediately if exact Agnihotra mantra is speaking or about to speak
+            return
+        }
 
-            // Step 1: Play Tune if enabled
-            if (deliveryMode == AlertDeliveryMode.TUNE_AND_VOICE || deliveryMode == AlertDeliveryMode.TUNE_ONLY) {
-                playTuneBlocking(tuneSource, tuneUriOrId, maxDurationMs = 5_000L, audioAttrs = attrs)
-            }
-
-            // Step 2: Speak voice or play custom recording if enabled
-            if (deliveryMode == AlertDeliveryMode.TUNE_AND_VOICE || deliveryMode == AlertDeliveryMode.VOICE_ONLY) {
-                if (voiceSource == VoiceSourceType.CUSTOM_RECORDING && !customRecordingPath.isNullOrBlank() && File(customRecordingPath).exists()) {
-                    playFileBlocking(customRecordingPath, maxDurationMs = 15_000L, audioAttrs = attrs)
+        try {
+            playbackMutex.withLock {
+                if (isCriticalPriority) {
+                    isCriticalPlaybackActive = true
+                    normalPlaybackPreempted = false
                 } else {
-                    speakBlocking(
-                        text = spokenText,
-                        language = language,
-                        speechRate = audioSettings.ttsSpeechRate,
-                        pitch = audioSettings.ttsPitch,
-                        fallbackText = fallbackText,
-                        isInAppPreview = isInAppPreview,
-                        respectSilentAndDnd = audioSettings.respectSilentAndDnd
-                    )
+                    // Prevent FIFO mutex race: if a critical Agnihotra mantra arrived while we
+                    // waited on playbackMutex, yield immediately without clearing preemption state.
+                    if (isCriticalPlaybackOrGuardActive()) {
+                        return@withLock
+                    }
+                    normalPlaybackPreempted = false
                 }
+                try {
+                    val (attrs, _) = resolveAudioConfig(isInAppPreview, audioSettings.respectSilentAndDnd)
+
+                    // Step 1: Play Tune if enabled
+                    if (deliveryMode == AlertDeliveryMode.TUNE_AND_VOICE || deliveryMode == AlertDeliveryMode.TUNE_ONLY) {
+                        playTuneBlocking(
+                            tuneSource = tuneSource,
+                            tuneUriOrId = tuneUriOrId,
+                            maxDurationMs = 5_000L,
+                            audioAttrs = attrs,
+                            isCriticalPriority = isCriticalPriority
+                        )
+                    }
+
+                    if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) {
+                        return@withLock
+                    }
+
+                    // Step 2: Speak voice or play custom recording if enabled
+                    if (deliveryMode == AlertDeliveryMode.TUNE_AND_VOICE || deliveryMode == AlertDeliveryMode.VOICE_ONLY) {
+                        if (voiceSource == VoiceSourceType.CUSTOM_RECORDING && !customRecordingPath.isNullOrBlank() && File(customRecordingPath).exists()) {
+                            playFileBlocking(
+                                filePath = customRecordingPath,
+                                maxDurationMs = 15_000L,
+                                audioAttrs = attrs,
+                                isCriticalPriority = isCriticalPriority
+                            )
+                        } else {
+                            speakBlocking(
+                                text = spokenText,
+                                language = language,
+                                speechRate = audioSettings.ttsSpeechRate,
+                                pitch = audioSettings.ttsPitch,
+                                fallbackText = fallbackText,
+                                isInAppPreview = isInAppPreview,
+                                respectSilentAndDnd = audioSettings.respectSilentAndDnd,
+                                isCriticalPriority = isCriticalPriority
+                            )
+                        }
+                    }
+                } finally {
+                    if (isCriticalPriority) {
+                        isCriticalPlaybackActive = false
+                        // Keep a brief 4s post-mantra serenity tail so deferred alerts don't clip the final syllable
+                        criticalGuardUntilMs = System.currentTimeMillis() + 4_000L
+                    }
+                }
+            }
+        } finally {
+            if (isCriticalPriority) {
+                pendingCriticalCount.decrementAndGet()
             }
         }
     }
 
     /**
-     * Plays the built-in Soft Chime safely through [playbackMutex], respecting Silent / DND / in-call checks.
+     * Plays the built-in Soft Chime safely through [playbackMutex], respecting Silent / DND / in-call checks
+     * and yielding immediately whenever an exact Agnihotra mantra is active or pending.
      */
     suspend fun playSoftChimeIfAllowed(audioSettings: AlertAudioSettings) {
+        if (isCriticalPlaybackOrGuardActive()) return
         if (shouldSuppressForDeviceAudioState(audioSettings)) return
         playbackMutex.withLock {
+            if (isCriticalPlaybackOrGuardActive()) return@withLock
             val (attrs, _) = resolveAudioConfig(
                 isInAppPreview = false,
                 respectSilentAndDnd = audioSettings.respectSilentAndDnd
@@ -415,12 +658,26 @@ class VedicVoiceAudioController @Inject constructor(
         tuneSource: TuneSourceType,
         tuneUriOrId: String,
         maxDurationMs: Long,
-        audioAttrs: AudioAttributes = notificationAudioAttrs
+        audioAttrs: AudioAttributes = notificationAudioAttrs,
+        isCriticalPriority: Boolean = false
     ) {
+        if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) {
+            return
+        }
         val done = CompletableDeferred<Unit>()
+        if (!isCriticalPriority) {
+            activeNormalTuneDone = done
+        }
         val focusReq = requestTransientFocus(audioAttrs)
         val player = withContext(Dispatchers.IO) { buildPlayerForTune(tuneSource, tuneUriOrId, audioAttrs) }
         if (player == null) {
+            if (activeNormalTuneDone === done) activeNormalTuneDone = null
+            abandonFocus(focusReq)
+            return
+        }
+        if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) {
+            if (activeNormalTuneDone === done) activeNormalTuneDone = null
+            runCatching { player.release() }
             abandonFocus(focusReq)
             return
         }
@@ -436,6 +693,7 @@ class VedicVoiceAudioController @Inject constructor(
             if (!done.isCompleted) done.complete(Unit)
         }
         withTimeoutOrNull(maxDurationMs) { done.await() }
+        if (activeNormalTuneDone === done) activeNormalTuneDone = null
         runCatching {
             if (player.isPlaying) player.stop()
             player.release()
@@ -447,9 +705,16 @@ class VedicVoiceAudioController @Inject constructor(
     private suspend fun playFileBlocking(
         filePath: String,
         maxDurationMs: Long,
-        audioAttrs: AudioAttributes = notificationAudioAttrs
+        audioAttrs: AudioAttributes = notificationAudioAttrs,
+        isCriticalPriority: Boolean = false
     ) {
+        if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) {
+            return
+        }
         val done = CompletableDeferred<Unit>()
+        if (!isCriticalPriority) {
+            activeNormalTuneDone = done
+        }
         val focusReq = requestTransientFocus(audioAttrs)
         val player = withContext(Dispatchers.IO) {
             runCatching {
@@ -461,6 +726,13 @@ class VedicVoiceAudioController @Inject constructor(
             }.getOrNull()
         }
         if (player == null) {
+            if (activeNormalTuneDone === done) activeNormalTuneDone = null
+            abandonFocus(focusReq)
+            return
+        }
+        if (!isCriticalPriority && (normalPlaybackPreempted || isCriticalPlaybackOrGuardActive())) {
+            if (activeNormalTuneDone === done) activeNormalTuneDone = null
+            runCatching { player.release() }
             abandonFocus(focusReq)
             return
         }
@@ -476,6 +748,7 @@ class VedicVoiceAudioController @Inject constructor(
             if (!done.isCompleted) done.complete(Unit)
         }
         withTimeoutOrNull(maxDurationMs) { done.await() }
+        if (activeNormalTuneDone === done) activeNormalTuneDone = null
         runCatching {
             if (player.isPlaying) player.stop()
             player.release()
@@ -571,6 +844,35 @@ class VedicVoiceAudioController @Inject constructor(
         bound
     }
 
+    data class TtsHealthStatus(
+        val initialized: Boolean,
+        val hindiAvailable: Boolean,
+        val englishAvailable: Boolean
+    )
+
+    /**
+     * Checks offline Android TTS engine readiness and bilingual language availability
+     * without interrupting active user previews.
+     */
+    suspend fun inspectTtsHealth(): TtsHealthStatus {
+        val engine = ensureTtsReady() ?: return TtsHealthStatus(
+            initialized = false,
+            hindiAvailable = false,
+            englishAvailable = false
+        )
+        return withContext(Dispatchers.Main) {
+            val hiSupport = listOf(Locale.forLanguageTag("hi-IN"), Locale.forLanguageTag("hi"))
+                .any { loc -> runCatching { engine.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false) }
+            val enSupport = listOf(Locale.forLanguageTag("en-IN"), Locale.US, Locale.ENGLISH)
+                .any { loc -> runCatching { engine.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false) }
+            TtsHealthStatus(
+                initialized = true,
+                hindiAvailable = hiSupport,
+                englishAvailable = enSupport
+            )
+        }
+    }
+
     // ---- Personal Voice Recording (.m4a in app-private storage) ----
 
     fun startVoiceRecording(displayName: String): Result<String> = runCatching {
@@ -640,8 +942,16 @@ class VedicVoiceAudioController @Inject constructor(
         runCatching { File(filePath).delete() }
     }
 
-    private fun requestTransientFocus(attrs: AudioAttributes = notificationAudioAttrs): AudioFocusRequest {
-        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+    private fun requestTransientFocus(
+        attrs: AudioAttributes = notificationAudioAttrs,
+        exclusive: Boolean = false
+    ): AudioFocusRequest {
+        val focusGain = if (exclusive) {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+        } else {
+            AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+        }
+        val req = AudioFocusRequest.Builder(focusGain)
             .setAudioAttributes(attrs)
             .setAcceptsDelayedFocusGain(false)
             .build()

@@ -492,5 +492,20 @@ val Icons.Rounded.SwitchAccount: ImageVector
     ).also { _switchAccount = it }
 private var _switchAccount: ImageVector? = null
 
+val Icons.Rounded.TableChart: ImageVector
+    get() = _tableChart ?: roundedIcon(
+        "TableChart",
+        "M10,10.02h5V21h-5V10.02zM17,21h3c1.1,0 2,-0.9 2,-2v-9h-5V21zM20,3H5C3.9,3 3,3.9 3,5v3h19V5C22,3.9 21.1,3 20,3zM3,19c0,1.1 0.9,2 2,2h3V10H3V19z"
+    ).also { _tableChart = it }
+private var _tableChart: ImageVector? = null
+
+val Icons.Rounded.ContentCopy: ImageVector
+    get() = _contentCopy ?: roundedIcon(
+        "ContentCopy",
+        "M16,1H4C2.9,1 2,1.9 2,3v14h2V3h12V1zM19,5H8C6.9,5 6,5.9 6,7v14c0,1.1 0.9,2 2,2h11c1.1,0 2,-0.9 2,-2V7C21,5.9 20.1,5 19,5zM19,21H8V7h11V21z"
+    ).also { _contentCopy = it }
+private var _contentCopy: ImageVector? = null
+
+
 
 

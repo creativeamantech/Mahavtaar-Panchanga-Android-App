@@ -8,6 +8,7 @@ import com.mahavtaar.panchanga.domain.model.SwaraTier
 
 enum class SwaraTabType {
     LIVE,
+    CSV_TABLE,
     GUIDANCE,
     TATTVAS,
     ALIGNMENT
@@ -16,10 +17,13 @@ enum class SwaraTabType {
 @Immutable
 data class SwaraVisibilityConfig(
     val tier: SwaraTier,
+    val isPureNadiOnlyMode: Boolean = false,
     val includeLunarWindows: Boolean,
+    val showSolarMidday: Boolean = true,
     val showHeroTattvaAndDetails: Boolean,
     val showSlokaCard: Boolean,
     val showBoundarySwaras: Boolean,
+    val showCalendarSync: Boolean = true,
     val showGuidanceWorks: Boolean,
     val showTithiRulesTable: Boolean,
     val showTattvaExplorer: Boolean,
@@ -29,6 +33,35 @@ data class SwaraVisibilityConfig(
 )
 
 fun resolveSwaraVisibility(policy: AccessPolicy): SwaraVisibilityConfig {
+    val isPureNadiOnlyMode = !policy.hasFeature(AppFeatureKey.SWARA_KNOWLEDGE_DETAILS) &&
+        !policy.hasFeature(AppFeatureKey.SWARA_TIER_SADHAK) &&
+        !policy.hasFeature(AppFeatureKey.SWARA_TIER_YOGI) &&
+        !policy.hasFeature(AppFeatureKey.SWARA_TIER_TAPASVI) &&
+        !policy.hasFeature(AppFeatureKey.SWARA_GUIDANCE_WORKS) &&
+        !policy.hasFeature(AppFeatureKey.SWARA_TITHI_RULES_TABLE) &&
+        !policy.hasFeature(AppFeatureKey.SWARA_TATTVA_EXPLORER) &&
+        !policy.hasFeature(AppFeatureKey.SWARA_NAKSHATRA_ALIGNMENT) &&
+        !policy.hasFeature(AppFeatureKey.SWARA_MASTER_TABLES)
+
+    if (isPureNadiOnlyMode) {
+        return SwaraVisibilityConfig(
+            tier = SwaraTier.SADHAKA,
+            isPureNadiOnlyMode = true,
+            includeLunarWindows = false,
+            showSolarMidday = false,
+            showHeroTattvaAndDetails = false,
+            showSlokaCard = false,
+            showBoundarySwaras = true,
+            showCalendarSync = false,
+            showGuidanceWorks = false,
+            showTithiRulesTable = false,
+            showTattvaExplorer = false,
+            showNakshatraAlignment = false,
+            showMasterTables = false,
+            visibleTabs = listOf(SwaraTabType.LIVE)
+        )
+    }
+
     val tier = when {
         policy.hasFeature(AppFeatureKey.SWARA_TIER_TAPASVI) -> SwaraTier.TAPASVI
         policy.hasFeature(AppFeatureKey.SWARA_TIER_YOGI) -> SwaraTier.YOGI
@@ -46,6 +79,7 @@ fun resolveSwaraVisibility(policy: AccessPolicy): SwaraVisibilityConfig {
 
     val visibleTabs = buildList {
         add(SwaraTabType.LIVE)
+        add(SwaraTabType.CSV_TABLE)
         if (showGuidanceWorks || showTithiRulesTable) add(SwaraTabType.GUIDANCE)
         if (showTattvaExplorer) add(SwaraTabType.TATTVAS)
         if (showNakshatraAlignment || showMasterTables) add(SwaraTabType.ALIGNMENT)
@@ -53,10 +87,13 @@ fun resolveSwaraVisibility(policy: AccessPolicy): SwaraVisibilityConfig {
 
     return SwaraVisibilityConfig(
         tier = tier,
+        isPureNadiOnlyMode = false,
         includeLunarWindows = includeLunarWindows,
+        showSolarMidday = true,
         showHeroTattvaAndDetails = isTapasvi,
         showSlokaCard = isTapasvi,
         showBoundarySwaras = isTapasvi,
+        showCalendarSync = true,
         showGuidanceWorks = showGuidanceWorks,
         showTithiRulesTable = showTithiRulesTable,
         showTattvaExplorer = showTattvaExplorer,

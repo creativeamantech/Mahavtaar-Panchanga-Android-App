@@ -139,8 +139,23 @@ data class PlanetPosition(
     val pada: Int,
     val isRetrograde: Boolean,
     val isCombust: Boolean = false,
-    val combustDistanceDeg: Double? = null
-)
+    val combustDistanceDeg: Double? = null,
+    val nextRasiNumber: Int = 0
+) {
+    /**
+     * Resolves the upcoming Rashi (1..12). Lunar nodes (Rahu/Ketu) always transit backward,
+     * while other planets default to forward zodiac order unless overridden by an exact
+     * astronomical [PlanetTransitionEvent].
+     */
+    val resolvedNextRasiNumber: Int
+        get() = if (nextRasiNumber in 1..12) {
+            nextRasiNumber
+        } else if (id == "rahu" || id == "ketu") {
+            ((rasiNumber - 2 + 12) % 12) + 1
+        } else {
+            (rasiNumber % 12) + 1
+        }
+}
 
 @Serializable
 data class PlanetTransitionEvent(
@@ -163,7 +178,11 @@ data class PlanetTransitionEvent(
     val specialName: String? = null,
     val punyaKala: TimingInterval? = null,
     val mahaPunyaKala: TimingInterval? = null,
-    val description: String
+    val description: String,
+    val fromRasiNumber: Int? = null,
+    val toRasiNumber: Int? = null,
+    val gocharNadi: SwaraNadi? = null,
+    val gocharSwaraWindow: TimingInterval? = null
 )
 
 @Serializable
@@ -398,12 +417,28 @@ data class UserPreferences(
     val hasCompletedOnboarding: Boolean = true,
     val pinnedHomeModules: List<String> = DEFAULT_PINNED_HOME_MODULES,
     val widgetGlassStyle: WidgetGlassStyle = WidgetGlassStyle.AUTO,
-    val widgetOpacity: Float = DEFAULT_WIDGET_OPACITY
+    val widgetOpacity: Float = DEFAULT_WIDGET_OPACITY,
+    val agnihotraAlertsEnabled: Boolean = true,
+    val agnihotraReminderMinutes: Set<Int> = DEFAULT_AGNIHOTRA_REMINDER_MINUTES,
+    val agnihotraKeepScreenOn: Boolean = true,
+    val swaraCalendarId: String? = null,
+    val swaraCalendarName: String? = null,
+    val swaraCalendarSyncMode: SwaraCalendarSyncMode = SwaraCalendarSyncMode.GOOGLE_CLOUD,
+    val swaraCalendarEvents: Set<SwaraCalendarEventType> = SwaraCalendarEventType.ALL_DEFAULT,
+    val swaraCalendarReminderMinutes: Int = DEFAULT_SWARA_CALENDAR_REMINDER_MINUTES,
+    val navtaraFeedbackReminderEnabled: Boolean = true,
+    val navtaraNakshatraConfigured: Boolean = false,
+    val lastDismissedNavtaraFeedbackKey: String = "",
+    val bphsConfig: BphsCalculationConfig = BphsCalculationConfig(),
+    val defaultKundliChartId: Long? = null
 ) {
     companion object {
         const val DEFAULT_WIDGET_OPACITY: Float = 0.62f
         const val MIN_WIDGET_OPACITY: Float = 0.15f
         const val MAX_WIDGET_OPACITY: Float = 0.95f
+
+        val DEFAULT_AGNIHOTRA_REMINDER_MINUTES: Set<Int> = setOf(10, 5)
+        const val DEFAULT_SWARA_CALENDAR_REMINDER_MINUTES: Int = 10
 
         val DEFAULT_PINNED_HOME_MODULES: List<String> = listOf(
             "schedule",

@@ -86,6 +86,7 @@ import com.mahavtaar.panchanga.domain.model.NavtaraResult
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
 import com.mahavtaar.panchanga.ui.components.AtmosphericHeroCard
 import com.mahavtaar.panchanga.ui.components.AuspiciousnessMeterBar
+import com.mahavtaar.panchanga.ui.components.CompactDateSwitcherBar
 import com.mahavtaar.panchanga.ui.components.ErrorStateCard
 import com.mahavtaar.panchanga.ui.components.GlossaryHintChip
 import com.mahavtaar.panchanga.ui.components.InspectorBottomSheetFrame
@@ -119,6 +120,8 @@ private data class NavtaraJournalEditTarget(
 @Composable
 fun NavtaraScreen(
     onNavigateBack: () -> Unit,
+    showBackButton: Boolean = true,
+    openFeedbackPromptOnStart: Boolean = false,
     viewModel: NavtaraViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -131,16 +134,24 @@ fun NavtaraScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val policy = LocalAccessPolicy.current
     val canJournalSave = policy.hasFeature(AppFeatureKey.NAVTATA_JOURNAL_SAVE)
+    val showNavtaraKnowledge = policy.hasFeature(AppFeatureKey.NAVTATA_KNOWLEDGE_DETAILS)
 
     var showPicker by remember { mutableStateOf(false) }
-    var showInspectDatePicker by remember { mutableStateOf(false) }
     var inspectedTara by remember { mutableStateOf<NavtaraResult?>(null) }
     var editingProfileDialog by remember { mutableStateOf<Pair<Boolean, NavtaraProfile?>?>(null) }
     var journalEditTarget by remember { mutableStateOf<NavtaraJournalEditTarget?>(null) }
     var glossaryQuery by remember { mutableStateOf<String?>(null) }
+    var handledDeepLinkPrompt by remember(openFeedbackPromptOnStart) { mutableStateOf(false) }
 
-    BackHandler(enabled = state.plannerTab != 0) {
+    BackHandler(enabled = showNavtaraKnowledge && state.plannerTab != 0) {
         viewModel.selectPlannerTab(0)
+    }
+
+    LaunchedEffect(openFeedbackPromptOnStart, state.isLoading, state.snapshot) {
+        if (openFeedbackPromptOnStart && !handledDeepLinkPrompt && !state.isLoading && state.snapshot != null) {
+            handledDeepLinkPrompt = true
+            viewModel.openEndOfNakshatraFeedbackDialog()
+        }
     }
 
     LaunchedEffect(state.statusMessage) {
@@ -216,48 +227,54 @@ fun NavtaraScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("navtara_back_button")) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                    if (showBackButton) {
+                        IconButton(onClick = onNavigateBack, modifier = Modifier.testTag("navtara_back_button")) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                        }
                     }
                 },
                 actions = {
-                    GlossaryHintChip(
-                        termQuery = "Tara",
-                        contentLabel = if (lang == AppLanguage.HINDI) "तारा बल / नवतारा" else "Tara Bala / Navtara",
-                        onOpenGlossary = { glossaryQuery = it },
-                        testTag = "navtara_tara_help_chip"
-                    )
-                    IconButton(
-                        onClick = triggerDriveSyncOrConnect,
-                        modifier = Modifier.testTag("navtara_topbar_drive_sync_button")
-                    ) {
-                        Icon(
-                            imageVector = if (state.driveBackupStatus.isDriveOAuthAuthorized) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
-                            contentDescription = ext.driveSyncJsonNowButton,
-                            tint = if (state.driveBackupStatus.isDriveOAuthAuthorized) vedic.auspicious else MaterialTheme.colorScheme.primary
+                    if (showNavtaraKnowledge && policy.hasFeature(AppFeatureKey.GLOSSARY_DICTIONARY)) {
+                        GlossaryHintChip(
+                            termQuery = "Tara",
+                            contentLabel = if (lang == AppLanguage.HINDI) "तारा बल / नवतारा" else "Tara Bala / Navtara",
+                            onOpenGlossary = { glossaryQuery = it },
+                            testTag = "navtara_tara_help_chip"
                         )
                     }
-                    state.todayResult?.let { todayRes ->
+                    if (showNavtaraKnowledge) {
                         IconButton(
-                            onClick = {
-                                val birthNakName = VedicLocalizer.nakshatraNameByNumber(state.preferences.birthNakshatra, lang)
-                                val transitNakName = VedicLocalizer.nakshatraNameByNumber(todayRes.targetNakshatraIndex, lang)
-                                val gandanta = VedicSwaraNavtaraCatalog.checkGandanta(state.preferences.birthNakshatra, state.birthPada)
-                                val gTitle = if (lang == AppLanguage.HINDI) gandanta.titleHi else gandanta.titleEn
-                                val body = UiReportFormatter.formatNavtaraSummary(
-                                    nativeName = state.nativeName,
-                                    birthNakshatraName = birthNakName,
-                                    birthPada = state.birthPada,
-                                    todayNakshatraName = transitNakName,
-                                    todayResult = todayRes,
-                                    gandantaTitle = gTitle,
-                                    lang = lang
-                                )
-                                UiReportFormatter.shareText(context, ext.shareSummary, body)
-                            },
-                            modifier = Modifier.testTag("navtara_share_button")
+                            onClick = triggerDriveSyncOrConnect,
+                            modifier = Modifier.testTag("navtara_topbar_drive_sync_button")
                         ) {
-                            Icon(Icons.Rounded.Share, contentDescription = ext.shareSummary, tint = MaterialTheme.colorScheme.primary)
+                            Icon(
+                                imageVector = if (state.driveBackupStatus.isDriveOAuthAuthorized) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload,
+                                contentDescription = ext.driveSyncJsonNowButton,
+                                tint = if (state.driveBackupStatus.isDriveOAuthAuthorized) vedic.auspicious else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        state.todayResult?.let { todayRes ->
+                            IconButton(
+                                onClick = {
+                                    val birthNakName = VedicLocalizer.nakshatraNameByNumber(state.preferences.birthNakshatra, lang)
+                                    val transitNakName = VedicLocalizer.nakshatraNameByNumber(todayRes.targetNakshatraIndex, lang)
+                                    val gandanta = VedicSwaraNavtaraCatalog.checkGandanta(state.preferences.birthNakshatra, state.birthPada)
+                                    val gTitle = if (lang == AppLanguage.HINDI) gandanta.titleHi else gandanta.titleEn
+                                    val body = UiReportFormatter.formatNavtaraSummary(
+                                        nativeName = state.nativeName,
+                                        birthNakshatraName = birthNakName,
+                                        birthPada = state.birthPada,
+                                        todayNakshatraName = transitNakName,
+                                        todayResult = todayRes,
+                                        gandantaTitle = gTitle,
+                                        lang = lang
+                                    )
+                                    UiReportFormatter.shareText(context, ext.shareSummary, body)
+                                },
+                                modifier = Modifier.testTag("navtara_share_button")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = ext.shareSummary, tint = MaterialTheme.colorScheme.primary)
+                            }
                         }
                     }
                     LanguageTogglePill(
@@ -284,118 +301,174 @@ fun NavtaraScreen(
                 else -> {
                     val todayRes = state.todayResult
                     val birthNak = state.preferences.birthNakshatra
-                    val tabs = buildList {
-                        add(ext.navtaraPeriodTabToday)
-                        add(ext.navtaraPeriodTabPlanner)
-                        if (canJournalSave) add(ext.navtaraPeriodTabSaved)
-                    }
-                    val activePlannerTab = state.plannerTab.coerceIn(0, tabs.lastIndex)
+                    val activeTz = state.snapshot?.timezone ?: state.preferences.selectedLocation.timezone
 
-                    Column(modifier = Modifier.fillMaxSize().widthIn(max = 720.dp)) {
-                        PrimaryTabRow(
-                            selectedTabIndex = activePlannerTab,
-                            containerColor = MaterialTheme.colorScheme.background
-                        ) {
-                            tabs.forEachIndexed { idx, label ->
-                                Tab(
-                                    selected = activePlannerTab == idx,
-                                    onClick = { viewModel.selectPlannerTab(idx) },
-                                    text = { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    modifier = Modifier.testTag("navtara_tab_$idx")
-                                )
-                            }
-                        }
-
+                    if (!showNavtaraKnowledge) {
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize().testTag("navtara_list"),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 720.dp)
+                                .testTag("navtara_pure_list"),
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            item(key = "saved_profiles_bar") {
-                                NavtaraProfilesCard(
-                                    profiles = state.profiles,
-                                    activeProfileId = state.activeProfileId,
-                                    onSelectProfile = viewModel::selectProfile,
-                                    onAddProfileClick = { editingProfileDialog = true to null },
-                                    onEditProfileClick = { p -> editingProfileDialog = true to p },
-                                    onPinDefault = viewModel::setDefaultProfile,
-                                    onDeleteProfile = viewModel::deleteProfile
+                            item(key = "pure_date_switcher") {
+                                CompactDateSwitcherBar(
+                                    selectedDate = state.inspectDate,
+                                    onPreviousDay = { viewModel.shiftInspectDate(-1L) },
+                                    onNextDay = { viewModel.shiftInspectDate(1L) },
+                                    onSelectToday = viewModel::resetInspectDateToToday,
+                                    onSelectDate = viewModel::setInspectDate,
+                                    timezoneId = activeTz,
+                                    tagPrefix = "navtara_date"
                                 )
                             }
 
-                            when (activePlannerTab) {
-                                0 -> {
-                                    item(key = "birth_selector") {
-                                        NavtaraBirthSelectorCard(
-                                            nativeName = state.nativeName,
-                                            birthNak = birthNak,
-                                            birthPada = state.birthPada,
-                                            onNameChange = viewModel::setNativeName,
-                                            onPickNakshatra = { showPicker = true },
-                                            onSelectPada = viewModel::setBirthPada
+                            state.pendingFeedbackPrompt?.let { prompt ->
+                                if (canJournalSave) {
+                                    item(key = "pure_end_feedback_banner") {
+                                        NavtaraEndOfNakshatraFeedbackBanner(
+                                            prompt = prompt,
+                                            timezone = activeTz,
+                                            onGiveFeedback = viewModel::openEndOfNakshatraFeedbackDialog,
+                                            onDismiss = viewModel::dismissEndOfNakshatraPromptLater
                                         )
                                     }
+                                }
+                            }
 
-                                    item(key = "inspect_date_bar") {
-                                        PanchangaCard {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = ext.navtaraInspectDateLabel,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                TextButton(
-                                                    onClick = viewModel::resetInspectDateToToday,
-                                                    modifier = Modifier.testTag("navtara_inspect_today_reset")
-                                                ) {
-                                                    Text(strings.today)
-                                                }
-                                            }
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                IconButton(
-                                                    onClick = { viewModel.shiftInspectDate(-1L) },
-                                                    modifier = Modifier.size(48.dp).testTag("navtara_inspect_prev_day")
-                                                ) {
-                                                    Icon(Icons.Rounded.ChevronLeft, contentDescription = strings.previousMonthCd)
-                                                }
-                                                Surface(
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .clickable { showInspectDatePicker = true }
-                                                        .testTag("navtara_inspect_date_button")
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                                                        Text(
-                                                            text = state.inspectDate.toString(),
-                                                            style = MaterialTheme.typography.titleSmall,
-                                                            fontWeight = FontWeight.SemiBold
-                                                        )
-                                                    }
-                                                }
-                                                IconButton(
-                                                    onClick = { viewModel.shiftInspectDate(1L) },
-                                                    modifier = Modifier.size(48.dp).testTag("navtara_inspect_next_day")
-                                                ) {
-                                                    Icon(Icons.Rounded.ChevronRight, contentDescription = strings.nextMonthCd)
+                            item(key = "pure_birth_selector") {
+                                NavtaraBirthSelectorCard(
+                                    nativeName = state.nativeName,
+                                    birthNak = birthNak,
+                                    birthPada = state.birthPada,
+                                    onNameChange = viewModel::setNativeName,
+                                    onPickNakshatra = { showPicker = true },
+                                    onSelectPada = viewModel::setBirthPada
+                                )
+                            }
+
+                            if (todayRes != null) {
+                                item(key = "pure_tara_status") {
+                                    NavtaraPureStatusCard(
+                                        birthNakshatra = birthNak,
+                                        todayRes = todayRes,
+                                        snapshot = state.snapshot ?: state.todayZoneSnapshot
+                                    )
+                                }
+                            }
+
+                            item(key = "pure_feedback_reminder") {
+                                NavtaraFeedbackReminderToggleCard(
+                                    reminderEnabled = state.preferences.navtaraFeedbackReminderEnabled,
+                                    onToggleReminder = viewModel::setFeedbackReminderEnabled,
+                                    onLogFeedbackNow = viewModel::openEndOfNakshatraFeedbackDialog,
+                                    canLogFeedback = canJournalSave
+                                )
+                            }
+
+                            if (canJournalSave) {
+                                item(key = "pure_journal_history") {
+                                    NavtaraJournalHistoryCard(
+                                        feedbacksByDate = state.feedbacksByDate,
+                                        selectedFilter = state.journalFilter,
+                                        onSelectFilter = viewModel::setJournalFilter,
+                                        onEditFeedback = { fb ->
+                                            journalEditTarget = NavtaraJournalEditTarget(fb.dateIso, state.nativeName)
+                                        },
+                                        onDeleteFeedback = viewModel::deleteDailyFeedback
+                                    )
+                                }
+                            }
+
+                            item { Spacer(modifier = Modifier.height(16.dp)) }
+                        }
+                    } else {
+                        val tabs = buildList {
+                            add(ext.navtaraPeriodTabToday)
+                            add(ext.navtaraPeriodTabPlanner)
+                            if (canJournalSave) add(ext.navtaraPeriodTabSaved)
+                        }
+                        val activePlannerTab = state.plannerTab.coerceIn(0, tabs.lastIndex)
+
+                        Column(modifier = Modifier.fillMaxSize().widthIn(max = 720.dp)) {
+                            PrimaryTabRow(
+                                selectedTabIndex = activePlannerTab,
+                                containerColor = MaterialTheme.colorScheme.background
+                            ) {
+                                tabs.forEachIndexed { idx, label ->
+                                    Tab(
+                                        selected = activePlannerTab == idx,
+                                        onClick = { viewModel.selectPlannerTab(idx) },
+                                        text = { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        modifier = Modifier.testTag("navtara_tab_$idx")
+                                    )
+                                }
+                            }
+
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize().testTag("navtara_list"),
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                item(key = "full_date_switcher") {
+                                    CompactDateSwitcherBar(
+                                        selectedDate = state.inspectDate,
+                                        onPreviousDay = { viewModel.shiftInspectDate(-1L) },
+                                        onNextDay = { viewModel.shiftInspectDate(1L) },
+                                        onSelectToday = viewModel::resetInspectDateToToday,
+                                        onSelectDate = viewModel::setInspectDate,
+                                        timezoneId = activeTz,
+                                        tagPrefix = "navtara_date"
+                                    )
+                                }
+
+                                item(key = "saved_profiles_bar") {
+                                    NavtaraProfilesCard(
+                                        profiles = state.profiles,
+                                        activeProfileId = state.activeProfileId,
+                                        onSelectProfile = viewModel::selectProfile,
+                                        onAddProfileClick = { editingProfileDialog = true to null },
+                                        onEditProfileClick = { p -> editingProfileDialog = true to p },
+                                        onPinDefault = viewModel::setDefaultProfile,
+                                        onDeleteProfile = viewModel::deleteProfile
+                                    )
+                                }
+
+                                when (activePlannerTab) {
+                                    0 -> {
+                                        state.pendingFeedbackPrompt?.let { prompt ->
+                                            if (canJournalSave) {
+                                                item(key = "full_end_feedback_banner") {
+                                                    NavtaraEndOfNakshatraFeedbackBanner(
+                                                        prompt = prompt,
+                                                        timezone = activeTz,
+                                                        onGiveFeedback = viewModel::openEndOfNakshatraFeedbackDialog,
+                                                        onDismiss = viewModel::dismissEndOfNakshatraPromptLater
+                                                    )
                                                 }
                                             }
                                         }
-                                    }
+
+                                        item(key = "birth_selector") {
+                                            NavtaraBirthSelectorCard(
+                                                nativeName = state.nativeName,
+                                                birthNak = birthNak,
+                                                birthPada = state.birthPada,
+                                                onNameChange = viewModel::setNativeName,
+                                                onPickNakshatra = { showPicker = true },
+                                                onSelectPada = viewModel::setBirthPada
+                                            )
+                                        }
+
+                                        item(key = "full_feedback_reminder") {
+                                            NavtaraFeedbackReminderToggleCard(
+                                                reminderEnabled = state.preferences.navtaraFeedbackReminderEnabled,
+                                                onToggleReminder = viewModel::setFeedbackReminderEnabled,
+                                                onLogFeedbackNow = viewModel::openEndOfNakshatraFeedbackDialog,
+                                                canLogFeedback = canJournalSave
+                                            )
+                                        }
 
                                     item(key = "birth_meta_chips") {
                                         BirthNakshatraMetaChipsCard(birthNakshatra = birthNak, birthPada = state.birthPada)
@@ -619,6 +692,7 @@ fun NavtaraScreen(
                             item { Spacer(modifier = Modifier.height(16.dp)) }
                         }
                     }
+                    }
                 }
             }
 
@@ -702,28 +776,19 @@ fun NavtaraScreen(
                 } else null
             )
         }
-    }
 
-    if (showInspectDatePicker) {
-        val initMillis = state.inspectDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val pickerState = rememberDatePickerState(initialSelectedDateMillis = initMillis)
-        DatePickerDialog(
-            onDismissRequest = { showInspectDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pickerState.selectedDateMillis?.let { millis ->
-                            val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
-                            viewModel.setInspectDate(picked)
-                        }
-                        showInspectDatePicker = false
+        if (state.showEndOfNakshatraDialog) {
+            state.pendingFeedbackPrompt?.let { prompt ->
+                NavtaraEndOfNakshatraFeedbackDialog(
+                    prompt = prompt,
+                    timezone = state.snapshot?.timezone ?: state.preferences.selectedLocation.timezone,
+                    onDismissLater = viewModel::dismissEndOfNakshatraPromptLater,
+                    onSave = { rating, note ->
+                        viewModel.submitEndOfNakshatraFeedback(rating, note)
                     }
-                ) { Text(strings.select) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showInspectDatePicker = false }) { Text(strings.cancel) }
+                )
             }
-        ) { DatePicker(state = pickerState) }
+        }
     }
 
     if (showPicker) {

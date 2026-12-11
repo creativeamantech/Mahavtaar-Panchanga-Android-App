@@ -34,6 +34,7 @@ interface NotificationStudioRepository {
     fun observeRecentHistory(): Flow<List<ScheduledAlertItem>>
     suspend fun getScheduledAlertById(id: String): ScheduledAlertItem?
     suspend fun replaceScheduledAlerts(alerts: List<ScheduledAlertItem>)
+    suspend fun upsertScheduledAlert(alert: ScheduledAlertItem) = Unit
     suspend fun markAlertStatus(id: String, status: ScheduledAlertStatus, timestampMs: Long)
     suspend fun resetNotificationDefaults()
 }

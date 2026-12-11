@@ -412,6 +412,11 @@ interface PanchangaStrings {
     val notifRunningNowTitle: String
     val notifRunningNowSubtitle: String
     val notifRunningNowTurnOffAction: String
+    val notifHealthCheckTitle: String
+    val notifHealthCheckRunButton: String
+    val notifHealthStatusReady: String
+    val notifHealthStatusWarning: String
+    val notifHealthStatusBlocked: String
 }
 
 fun stringsFor(language: AppLanguage): PanchangaStrings = when (language) {

@@ -1,5 +1,14 @@
 package com.mahavtaar.panchanga.data.repository
 
+import com.mahavtaar.panchanga.astronomy.BphsDashaPhalaLibrary
+import com.mahavtaar.panchanga.astronomy.BphsExtendedDashaEngine
+import com.mahavtaar.panchanga.astronomy.BphsKundliMilanEngine
+import com.mahavtaar.panchanga.astronomy.BphsMultiDashaAndSudarshanaEngine
+import com.mahavtaar.panchanga.astronomy.BphsPrastaraAndSudarshanaEngine
+import com.mahavtaar.panchanga.astronomy.BphsRitualsSamudrikaAndBtrEngine
+import com.mahavtaar.panchanga.astronomy.BphsShlokaLibraryAndGlossaryEngine
+import com.mahavtaar.panchanga.astronomy.BphsVisualDataAndShodhanaEngine
+import com.mahavtaar.panchanga.astronomy.BphsYogaAndPhalaEngine
 import com.mahavtaar.panchanga.astronomy.DailyScheduleBuilder
 import com.mahavtaar.panchanga.astronomy.DrikPanchangaEngine
 import com.mahavtaar.panchanga.astronomy.GunaMilanEngine
@@ -18,17 +27,30 @@ import com.mahavtaar.panchanga.database.entity.NavtaraProfileEntity
 import com.mahavtaar.panchanga.database.entity.SavedKundliChartEntity
 import com.mahavtaar.panchanga.database.entity.SavedNavtaraReportEntity
 import com.mahavtaar.panchanga.domain.model.AnnualFestivalItem
+import com.mahavtaar.panchanga.domain.model.BirthCircumstanceFlags
+import com.mahavtaar.panchanga.domain.model.BphsCalculationConfig
+import com.mahavtaar.panchanga.domain.model.BphsGlossaryEntry
+import com.mahavtaar.panchanga.domain.model.BphsKundliMilanReport
+import com.mahavtaar.panchanga.domain.model.BtrRectificationSnapshot
+import com.mahavtaar.panchanga.domain.model.MonthlyKakshyaDay
 import com.mahavtaar.panchanga.domain.model.BuiltinVedicTone
 import com.mahavtaar.panchanga.domain.model.CityLocation
 import com.mahavtaar.panchanga.domain.model.CoordinateSelection
 import com.mahavtaar.panchanga.domain.model.DailyHoras
+import com.mahavtaar.panchanga.domain.model.DashaSubLevelNode
+import com.mahavtaar.panchanga.domain.model.DetailedAntardashaPhala
 import com.mahavtaar.panchanga.domain.model.GocharReport
 import com.mahavtaar.panchanga.domain.model.GunaMilanReport
 import com.mahavtaar.panchanga.domain.model.KundliBirthInput
 import com.mahavtaar.panchanga.domain.model.KundliReport
 import com.mahavtaar.panchanga.domain.model.MonthSystem
 import com.mahavtaar.panchanga.domain.model.NakshatraSwaraAlignmentResult
+import com.mahavtaar.panchanga.domain.model.NashtaJatakaResult
+import com.mahavtaar.panchanga.domain.model.NatalDailyOverlay
 import com.mahavtaar.panchanga.domain.model.NavagrahaRemedy
+import com.mahavtaar.panchanga.domain.model.ShantiVidhiProtocol
+import com.mahavtaar.panchanga.domain.model.SudarshanaChakraState
+import com.mahavtaar.panchanga.domain.model.SudarshanaHouseTripleVerdict
 import com.mahavtaar.panchanga.domain.model.NavtaraDailyFeedback
 import com.mahavtaar.panchanga.domain.model.NavtaraDayCategory
 import com.mahavtaar.panchanga.domain.model.NavtaraFeedbackRating
@@ -562,10 +584,129 @@ class AstrologyRepositoryImpl @Inject constructor(
         items
     }
 
-    override suspend fun computeKundli(input: KundliBirthInput): KundliReport =
+    override suspend fun computeKundli(
+        input: KundliBirthInput,
+        bphsConfig: BphsCalculationConfig,
+        targetDate: LocalDate
+    ): KundliReport =
         withContext(dispatchers.default) {
-            KundliAstrologyEngine.compute(input)
+            KundliAstrologyEngine.compute(
+                input = input,
+                bphsConfig = bphsConfig,
+                targetDate = targetDate
+            )
         }
+
+    override suspend fun computeDateDependentBphs(
+        report: KundliReport,
+        targetDate: LocalDate
+    ): KundliReport =
+        withContext(dispatchers.default) {
+            KundliAstrologyEngine.computeDateDependentBphs(report, targetDate)
+        }
+
+    override fun expandVimshottariSubLevel(
+        parent: DashaSubLevelNode,
+        targetTimestampMs: Long
+    ): List<DashaSubLevelNode> = BphsExtendedDashaEngine.expandVimshottariSubLevel(parent, targetTimestampMs)
+
+    override fun evaluateDetailedDashaPair(
+        report: KundliReport,
+        mahaId: String,
+        antarId: String
+    ): DetailedAntardashaPhala = BphsDashaPhalaLibrary.evaluateDetailedPair(
+        mahaId = mahaId,
+        antarId = antarId,
+        planets = report.planets,
+        shadbala = report.shadbala,
+        maitri = report.bphs?.panchadhaMaitri.orEmpty(),
+        lagnaSignIndex = report.lagnaSignIndex
+    )
+
+    override fun computeSudarshanaForDate(
+        report: KundliReport,
+        targetDate: LocalDate
+    ): Pair<SudarshanaChakraState, List<SudarshanaHouseTripleVerdict>> {
+        val inp = report.input
+        val birthDate = runCatching { LocalDate.of(inp.year, inp.month, inp.day.coerceIn(1, 28)) }.getOrDefault(LocalDate.now())
+        val moon = report.planets.first { it.id == "moon" }
+        val sun = report.planets.first { it.id == "sun" }
+        val isWaxing = ((moon.longitude - sun.longitude + 360.0) % 360.0) < 180.0
+        val chakra = BphsMultiDashaAndSudarshanaEngine.computeSudarshanaChakra(
+            birthDate = birthDate, targetDate = targetDate,
+            lagnaSignIndex = report.lagnaSignIndex, moonSignIndex = moon.signIndex, sunSignIndex = sun.signIndex
+        )
+        val verdicts = BphsPrastaraAndSudarshanaEngine.computeSudarshanaHouseVerdicts(
+            planets = report.planets, lagnaSignIndex = report.lagnaSignIndex,
+            moonSignIndex = moon.signIndex, sunSignIndex = sun.signIndex, isMoonWaxing = isWaxing
+        )
+        return chakra to verdicts
+    }
+
+    override fun computeBtrSnapshot(
+        input: KundliBirthInput,
+        offsetSeconds: Int,
+        lifeEventYear: Int?
+    ): BtrRectificationSnapshot = BphsRitualsSamudrikaAndBtrEngine.computeBtrSnapshot(input, offsetSeconds, lifeEventYear)
+
+    override fun computeInteractiveNashtaJataka(
+        location: CityLocation,
+        ayanamsha: CoordinateSelection,
+        queryTimestampMs: Long,
+        directionIndex: Int,
+        aksharaIndex: Int,
+        limbIndex: Int
+    ): NashtaJatakaResult = BphsRitualsSamudrikaAndBtrEngine.computeInteractiveNashtaJataka(
+        location = location, ayanamsha = ayanamsha, queryTimestampMs = queryTimestampMs,
+        directionIndex = directionIndex, aksharaIndex = aksharaIndex, limbIndex = limbIndex
+    )
+
+    override fun computeShantiVidhiWithCircumstances(
+        report: KundliReport,
+        flags: BirthCircumstanceFlags
+    ): List<ShantiVidhiProtocol> = BphsRitualsSamudrikaAndBtrEngine.computeShantiVidhiProtocols(
+        birthDoshas = report.bphs?.birthDoshas.orEmpty(),
+        flags = flags
+    )
+
+    override suspend fun computeNatalDailyOverlay(
+        savedChart: SavedKundliChart,
+        targetDate: LocalDate,
+        ayanamsha: CoordinateSelection
+    ): NatalDailyOverlay = withContext(dispatchers.default) {
+        BphsRitualsSamudrikaAndBtrEngine.computeNatalDailyOverlay(savedChart, targetDate, ayanamsha)
+    }
+
+    override suspend fun computeBphsKundliMilan(
+        groomInput: KundliBirthInput,
+        brideInput: KundliBirthInput,
+        bphsConfig: BphsCalculationConfig
+    ): BphsKundliMilanReport = withContext(dispatchers.default) {
+        val groomReport = KundliAstrologyEngine.compute(groomInput, bphsConfig = bphsConfig)
+        val brideReport = KundliAstrologyEngine.compute(brideInput, bphsConfig = bphsConfig)
+        BphsKundliMilanEngine.computeFullMatch(groomReport, brideReport)
+    }
+
+    override suspend fun computeMonthlyKakshyaCalendar(
+        report: KundliReport,
+        year: Int,
+        month: Int
+    ): List<MonthlyKakshyaDay> = withContext(dispatchers.default) {
+        BphsVisualDataAndShodhanaEngine.computeMonthlyKakshyaCalendar(report, year, month)
+    }
+
+    override fun getBphsGlossary(): List<BphsGlossaryEntry> =
+        BphsShlokaLibraryAndGlossaryEngine.getBphsGlossary()
+
+    override fun computeNashtaJataka(
+        location: CityLocation,
+        ayanamsha: CoordinateSelection,
+        queryTimestampMs: Long
+    ): NashtaJatakaResult = BphsYogaAndPhalaEngine.computeNashtaJataka(
+        location = location,
+        ayanamsha = ayanamsha,
+        queryTimestampMs = queryTimestampMs
+    )
 
     override fun computeGunaMilan(
         boyName: String,

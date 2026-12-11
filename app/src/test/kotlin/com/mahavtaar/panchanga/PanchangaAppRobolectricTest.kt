@@ -211,13 +211,13 @@ class PanchangaAppRobolectricTest {
         assertFalse(sadhakaVis.showSlokaCard)
         assertFalse(sadhakaVis.showBoundarySwaras)
         assertFalse(sadhakaVis.showTattvaExplorer)
-        assertEquals(listOf(SwaraTabType.LIVE), sadhakaVis.visibleTabs)
+        assertEquals(listOf(SwaraTabType.LIVE, SwaraTabType.CSV_TABLE), sadhakaVis.visibleTabs)
 
         // Fallback when user has SWARA_YOGA page but zero Swara keys -> also Sadhaka
         val emptySwaraVis = resolveSwaraVisibility(sadhakaPolicy.copy(allowedFeatures = emptySet()))
         assertEquals(SwaraTier.SADHAKA, emptySwaraVis.tier)
         assertFalse(emptySwaraVis.includeLunarWindows)
-        assertEquals(listOf(SwaraTabType.LIVE), emptySwaraVis.visibleTabs)
+        assertEquals(listOf(SwaraTabType.LIVE, SwaraTabType.CSV_TABLE), emptySwaraVis.visibleTabs)
 
         // 2. Yogi tier + separate Tattva Explorer tab toggle -> 5 windows (Solar + Lunar), still no Tapasvi hero/boundary
         val yogiWithTattvaPolicy = sadhakaPolicy.copy(
@@ -233,7 +233,7 @@ class PanchangaAppRobolectricTest {
         assertFalse(yogiVis.showSlokaCard)
         assertFalse(yogiVis.showBoundarySwaras)
         assertTrue(yogiVis.showTattvaExplorer)
-        assertEquals(listOf(SwaraTabType.LIVE, SwaraTabType.TATTVAS), yogiVis.visibleTabs)
+        assertEquals(listOf(SwaraTabType.LIVE, SwaraTabType.CSV_TABLE, SwaraTabType.TATTVAS), yogiVis.visibleTabs)
 
         // 3. Tapasvi tier + independent Guidance Works & Nakshatra Alignment -> full Live (Hero + Tattva + Sloka + 5 windows + Boundaries) + selected tabs
         val tapasviSelectivePolicy = sadhakaPolicy.copy(
@@ -255,18 +255,24 @@ class PanchangaAppRobolectricTest {
         assertTrue(tapasviVis.showNakshatraAlignment)
         assertFalse(tapasviVis.showMasterTables)
         assertEquals(
-            listOf(SwaraTabType.LIVE, SwaraTabType.GUIDANCE, SwaraTabType.ALIGNMENT),
+            listOf(SwaraTabType.LIVE, SwaraTabType.CSV_TABLE, SwaraTabType.GUIDANCE, SwaraTabType.ALIGNMENT),
             tapasviVis.visibleTabs
         )
 
-        // 4. Root Admin (ADMIN_FULL) -> Tapasvi tier + all 4 tabs unlocked
+        // 4. Root Admin (ADMIN_FULL) -> Tapasvi tier + all 5 tabs unlocked (including CSV Table)
         val adminVis = resolveSwaraVisibility(AccessPolicy.ADMIN_FULL)
         assertEquals(SwaraTier.TAPASVI, adminVis.tier)
         assertTrue(adminVis.includeLunarWindows)
         assertTrue(adminVis.showHeroTattvaAndDetails)
         assertTrue(adminVis.showBoundarySwaras)
         assertEquals(
-            listOf(SwaraTabType.LIVE, SwaraTabType.GUIDANCE, SwaraTabType.TATTVAS, SwaraTabType.ALIGNMENT),
+            listOf(
+                SwaraTabType.LIVE,
+                SwaraTabType.CSV_TABLE,
+                SwaraTabType.GUIDANCE,
+                SwaraTabType.TATTVAS,
+                SwaraTabType.ALIGNMENT
+            ),
             adminVis.visibleTabs
         )
     }

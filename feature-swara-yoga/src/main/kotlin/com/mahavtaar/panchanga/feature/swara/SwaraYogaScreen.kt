@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Spa
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,17 +32,23 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -61,6 +68,7 @@ import com.mahavtaar.panchanga.domain.model.SwaraYogaState
 import com.mahavtaar.panchanga.domain.model.TattvaElement
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
 import com.mahavtaar.panchanga.ui.components.AtmosphericHeroCard
+import com.mahavtaar.panchanga.ui.components.CompactDateSwitcherBar
 import com.mahavtaar.panchanga.ui.components.ErrorStateCard
 import com.mahavtaar.panchanga.ui.components.EventStartEndDateTimeView
 import com.mahavtaar.panchanga.ui.components.ExpandableInfoCard
@@ -88,35 +96,65 @@ import com.mahavtaar.panchanga.ui.theme.LocalVedicColors
 @Composable
 fun SwaraYogaScreen(
     onNavigateBack: () -> Unit,
+    showBackButton: Boolean = true,
     onOpenNotificationStudio: () -> Unit = {},
+    initialTab: SwaraTabType? = null,
+    openCalendarSyncOnStart: Boolean = false,
     viewModel: SwaraYogaViewModel = hiltViewModel()
 ) {
     val content by viewModel.content.collectAsStateWithLifecycle()
     val controls by viewModel.uiControls.collectAsStateWithLifecycle()
     val lang = LocalAppLanguage.current
+    val isHi = lang == AppLanguage.HINDI
     val strings = LocalStrings.current
     val ext = LocalExtendedStrings.current
     val policy = LocalAccessPolicy.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
     var inspectedTattva by remember { mutableStateOf<TattvaElement?>(null) }
+    var showCalendarSyncSheet by remember(openCalendarSyncOnStart) { mutableStateOf(openCalendarSyncOnStart) }
 
     val vis = remember(policy) { resolveSwaraVisibility(policy) }
     val visibleTabs = vis.visibleTabs
+    LaunchedEffect(initialTab, visibleTabs) {
+        if (initialTab != null) {
+            val targetIdx = visibleTabs.indexOf(initialTab)
+            if (targetIdx >= 0) {
+                viewModel.selectTab(targetIdx)
+            }
+        }
+    }
     val safeTabIdx = controls.selectedTab.coerceIn(0, visibleTabs.lastIndex)
     val activeTab = visibleTabs[safeTabIdx]
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(strings.swaraTopBarTitle) },
                 navigationIcon = {
-                    IconButton(
-                        onClick = onNavigateBack,
-                        modifier = Modifier.testTag("swara_back_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                    if (showBackButton) {
+                        IconButton(
+                            onClick = onNavigateBack,
+                            modifier = Modifier.testTag("swara_back_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back)
+                        }
                     }
                 },
                 actions = {
+                    if (vis.showCalendarSync) {
+                        IconButton(
+                            onClick = { showCalendarSyncSheet = true },
+                            modifier = Modifier.testTag("swara_open_calendar_sync")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EventAvailable,
+                                contentDescription = if (isHi) "Google Calendar सिंक" else "Google Calendar Sync",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     if (policy.hasFeature(AppFeatureKey.NOTIFICATIONS_STUDIO)) {
                         IconButton(
                             onClick = onOpenNotificationStudio,
@@ -150,13 +188,11 @@ fun SwaraYogaScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 if (visibleTabs.size > 1) {
-                    PrimaryTabRow(
-                        selectedTabIndex = safeTabIdx,
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ) {
+                    val tabContent: @Composable () -> Unit = {
                         visibleTabs.forEachIndexed { idx, tabType ->
                             val label = when (tabType) {
                                 SwaraTabType.LIVE -> ext.swaraTabLive
+                                SwaraTabType.CSV_TABLE -> if (isHi) "CSV तालिका" else "CSV Table"
                                 SwaraTabType.GUIDANCE -> ext.swaraTabGuidance
                                 SwaraTabType.TATTVAS -> ext.swaraTabTattvas
                                 SwaraTabType.ALIGNMENT -> ext.swaraTabNakshatraAlignment
@@ -164,10 +200,24 @@ fun SwaraYogaScreen(
                             Tab(
                                 selected = safeTabIdx == idx,
                                 onClick = { viewModel.selectTab(idx) },
-                                modifier = Modifier.testTag("swara_tab_$idx"),
+                                modifier = Modifier.testTag("swara_tab_${tabType.name.lowercase()}"),
                                 text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                             )
                         }
+                    }
+                    if (visibleTabs.size > 3) {
+                        PrimaryScrollableTabRow(
+                            selectedTabIndex = safeTabIdx,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            edgePadding = 12.dp,
+                            tabs = tabContent
+                        )
+                    } else {
+                        PrimaryTabRow(
+                            selectedTabIndex = safeTabIdx,
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tabs = tabContent
+                        )
                     }
                 }
 
@@ -180,6 +230,18 @@ fun SwaraYogaScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    item(key = "swara_date_switcher") {
+                        CompactDateSwitcherBar(
+                            selectedDate = controls.selectedDate,
+                            onPreviousDay = viewModel::onPreviousDay,
+                            onNextDay = viewModel::onNextDay,
+                            onSelectToday = viewModel::onSelectToday,
+                            onSelectDate = viewModel::onSelectDate,
+                            timezoneId = controls.timezoneId,
+                            tagPrefix = "swara_date"
+                        )
+                    }
+
                     when (val state = content) {
                         is SwaraContentState.Loading -> item { LoadingStateBox() }
                         is SwaraContentState.Error -> item {
@@ -213,14 +275,65 @@ fun SwaraYogaScreen(
                                             swara = swara,
                                             dailyHoras = state.dailyHoras,
                                             timezone = snap.timezone,
-                                            includeLunarWindows = vis.includeLunarWindows
+                                            includeLunarWindows = vis.includeLunarWindows,
+                                            showSolarMidday = vis.showSolarMidday,
+                                            isPureNadiOnlyMode = vis.isPureNadiOnlyMode
                                         )
+                                    }
+                                    if (vis.showCalendarSync) {
+                                        item(key = "swara_calendar_sync_cta") {
+                                            PanchangaCard {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.EventAvailable,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(26.dp)
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = if (isHi) "Google Calendar में स्वर योग सिंक करें" else "Sync Swara Yoga to Google Calendar",
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        Text(
+                                                            text = if (isHi) {
+                                                                "सूर्योदय, मध्याह्न, सूर्यास्त, चन्द्रोदय व चन्द्रास्त — अपना पसंदीदा कैलेंडर चुनें"
+                                                            } else {
+                                                                "Sunrise, Midday, Sunset, Moonrise & Moonset — pick your calendar"
+                                                            },
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                Spacer(Modifier.height(10.dp))
+                                                OutlinedButton(
+                                                    onClick = { showCalendarSyncSheet = true },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("swara_live_calendar_sync_btn")
+                                                ) {
+                                                    Icon(Icons.Rounded.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(if (isHi) "कैलेंडर चुनें व सिंक करें" else "Choose Calendar & Sync")
+                                                }
+                                            }
+                                        }
                                     }
                                     if (vis.showBoundarySwaras) {
                                         item(key = "tithi_swara") {
                                             BoundarySwaraCard(
-                                                title = strings.tithiBoundarySwaraTitle,
-                                                subtitle = strings.tithiBoundarySwaraSubtitle,
+                                                title = if (vis.isPureNadiOnlyMode) {
+                                                    if (isHi) "तिथि स्वर नाड़ी" else "Tithi Swara Nadi"
+                                                } else strings.tithiBoundarySwaraTitle,
+                                                subtitle = if (vis.isPureNadiOnlyMode) {
+                                                    if (isHi) "तिथि व सक्रिय नाड़ी" else "Tithi & Active Nadi"
+                                                } else strings.tithiBoundarySwaraSubtitle,
                                                 segments = snap.tithi,
                                                 timezone = snap.timezone,
                                                 nowMs = state.nowMs,
@@ -229,14 +342,35 @@ fun SwaraYogaScreen(
                                         }
                                         item(key = "nakshatra_swara") {
                                             BoundarySwaraCard(
-                                                title = strings.nakshatraBoundarySwaraTitle,
-                                                subtitle = strings.nakshatraBoundarySwaraSubtitle,
+                                                title = if (vis.isPureNadiOnlyMode) {
+                                                    if (isHi) "नक्षत्र स्वर नाड़ी" else "Nakshatra Swara Nadi"
+                                                } else strings.nakshatraBoundarySwaraTitle,
+                                                subtitle = if (vis.isPureNadiOnlyMode) {
+                                                    if (isHi) "नक्षत्र व सक्रिय नाड़ी" else "Nakshatra & Active Nadi"
+                                                } else strings.nakshatraBoundarySwaraSubtitle,
                                                 segments = snap.nakshatra,
                                                 timezone = snap.timezone,
                                                 nowMs = state.nowMs,
                                                 nameResolver = { seg -> VedicLocalizer.nakshatraName(seg.number, seg.name, lang) }
                                             )
                                         }
+                                    }
+                                }
+                                SwaraTabType.CSV_TABLE -> {
+                                    item(key = "swara_csv_table") {
+                                        SwaraCsvTableSection(
+                                            csvState = controls.csvTable,
+                                            locationName = snap.city,
+                                            onEnsureLoaded = viewModel::ensureCsvTableLoaded,
+                                            onSelectPreset = viewModel::selectCsvPreset,
+                                            onSelectCustomDates = viewModel::setCsvCustomDates,
+                                            onBuildCsv = viewModel::buildCsvString,
+                                            suggestedFileName = viewModel::suggestedCsvFileName,
+                                            onStatusMessage = { msg ->
+                                                uiScope.launch { snackbarHostState.showSnackbar(msg) }
+                                            },
+                                            onOpenCalendarSync = { showCalendarSyncSheet = true }
+                                        )
                                     }
                                 }
                                 SwaraTabType.GUIDANCE -> {
@@ -411,6 +545,15 @@ fun SwaraYogaScreen(
                     }
                 }
             }
+
+            if (vis.showCalendarSync && showCalendarSyncSheet) {
+                SwaraCalendarSyncSheet(
+                    onDismiss = { showCalendarSyncSheet = false },
+                    onSyncedBanner = { msg ->
+                        uiScope.launch { snackbarHostState.showSnackbar(msg) }
+                    }
+                )
+            }
         }
     }
 }
@@ -448,12 +591,14 @@ private fun ActiveSwaraCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StatusPill(
-                    label = vis.tier.localizedLabel(lang),
-                    textColor = MaterialTheme.colorScheme.secondary,
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.testTag("swara_tier_pill")
-                )
+                if (!vis.isPureNadiOnlyMode) {
+                    StatusPill(
+                        label = vis.tier.localizedLabel(lang),
+                        textColor = MaterialTheme.colorScheme.secondary,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.testTag("swara_tier_pill")
+                    )
+                }
                 SwaraNadiBadge(nadi = swara.currentActiveSwara)
                 if (onOpenAlertRule != null) {
                     IconButton(
@@ -575,18 +720,20 @@ private fun ActiveSwaraCard(
                 style = MaterialTheme.typography.headlineSmall,
                 modifier = Modifier.testTag("swara_hero_active_title")
             )
-            dailyHoras.activeHora?.let { hora ->
-                Spacer(modifier = Modifier.height(6.dp))
-                EventStartEndDateTimeView(
-                    startText = VedicLocalizer.formatDateTimeWithSeconds(hora.startTimeMs, timezone, lang),
-                    endText = VedicLocalizer.formatDateTimeWithSeconds(hora.endTimeMs, timezone, lang),
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    compact = true
-                )
-            }
-            dailyHoras.activeTattva?.let { t ->
-                Spacer(modifier = Modifier.height(6.dp))
-                TattvaBadge(element = t.element)
+            if (!vis.isPureNadiOnlyMode) {
+                dailyHoras.activeHora?.let { hora ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    EventStartEndDateTimeView(
+                        startText = VedicLocalizer.formatDateTimeWithSeconds(hora.startTimeMs, timezone, lang),
+                        endText = VedicLocalizer.formatDateTimeWithSeconds(hora.endTimeMs, timezone, lang),
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        compact = true
+                    )
+                }
+                dailyHoras.activeTattva?.let { t ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    TattvaBadge(element = t.element)
+                }
             }
         }
     }
@@ -611,13 +758,17 @@ private fun CelestialSwaraWindowsCard(
     swara: SwaraYogaState,
     dailyHoras: DailyHoras,
     timezone: String,
-    includeLunarWindows: Boolean
+    includeLunarWindows: Boolean,
+    showSolarMidday: Boolean = true,
+    isPureNadiOnlyMode: Boolean = false
 ) {
     val lang = LocalAppLanguage.current
     val strings = LocalStrings.current
     val windows = buildList {
         add(swara.sunriseWindow)
-        add(swara.middayWindow)
+        if (showSolarMidday) {
+            add(swara.middayWindow)
+        }
         add(swara.sunsetWindow)
         if (includeLunarWindows) {
             swara.moonriseWindow?.let { add(it) }
@@ -625,16 +776,16 @@ private fun CelestialSwaraWindowsCard(
         }
     }
     val vedic = LocalVedicColors.current
-    val title = if (includeLunarWindows) {
-        strings.fiveCelestialWindowsTitle
-    } else {
-        if (lang == AppLanguage.HINDI) "त्रिकाल सूर्य स्वर (सूर्योदय · मध्याह्न · सूर्यास्त)"
+    val title = when {
+        isPureNadiOnlyMode -> if (lang == AppLanguage.HINDI) "सूर्योदय एवं सूर्यास्त स्वर" else "Sunrise & Sunset Swara"
+        includeLunarWindows -> strings.fiveCelestialWindowsTitle
+        else -> if (lang == AppLanguage.HINDI) "त्रिकाल सूर्य स्वर (सूर्योदय · मध्याह्न · सूर्यास्त)"
         else "Solar Swara Windows (Sunrise · Midday · Sunset)"
     }
-    val subtitle = if (includeLunarWindows) {
-        strings.fiveCelestialWindowsSubtitle
-    } else {
-        if (lang == AppLanguage.HINDI) "साधक स्तर — सूर्य संधि एवं सक्रिय नाड़ी"
+    val subtitle = when {
+        isPureNadiOnlyMode -> if (lang == AppLanguage.HINDI) "सक्रिय नाड़ी व समय" else "Active Nadi & Time"
+        includeLunarWindows -> strings.fiveCelestialWindowsSubtitle
+        else -> if (lang == AppLanguage.HINDI) "साधक स्तर — सूर्य संधि एवं सक्रिय नाड़ी"
         else "Sādhaka Tier — Solar transitions & Nadis"
     }
 
@@ -648,7 +799,8 @@ private fun CelestialSwaraWindowsCard(
                 dailyHoras = dailyHoras,
                 timezone = timezone,
                 activeColor = vedic.auspicious,
-                activeBg = vedic.auspiciousContainer
+                activeBg = vedic.auspiciousContainer,
+                isPureNadiOnlyMode = isPureNadiOnlyMode
             )
         }
     }
@@ -660,13 +812,14 @@ private fun SwaraWindowRow(
     dailyHoras: DailyHoras,
     timezone: String,
     activeColor: androidx.compose.ui.graphics.Color,
-    activeBg: androidx.compose.ui.graphics.Color
+    activeBg: androidx.compose.ui.graphics.Color,
+    isPureNadiOnlyMode: Boolean = false
 ) {
     val lang = LocalAppLanguage.current
     val strings = LocalStrings.current
     val startMs = window.startTimeMs
     val endMs = window.endTimeMs
-    val matchingTattva = if (startMs != null) {
+    val matchingTattva = if (!isPureNadiOnlyMode && startMs != null) {
         dailyHoras.horas.asSequence()
             .flatMap { it.tattvas.asSequence() }
             .firstOrNull { startMs in it.startTimeMs until it.endTimeMs }
@@ -688,11 +841,13 @@ private fun SwaraWindowRow(
                     )
                     if (window.isActive) StatusPill(strings.active, activeColor, activeBg)
                 }
-                Text(
-                    text = VedicLocalizer.swaraWindowRule(window.label, window.ruleDescription, lang),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!isPureNadiOnlyMode) {
+                    Text(
+                        text = VedicLocalizer.swaraWindowRule(window.label, window.ruleDescription, lang),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (startMs != null && endMs != null) {
                     EventStartEndDateTimeView(
                         startText = VedicLocalizer.formatDateTimeWithSeconds(startMs, timezone, lang),

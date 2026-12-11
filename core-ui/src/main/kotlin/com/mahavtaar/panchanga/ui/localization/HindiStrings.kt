@@ -390,4 +390,9 @@ object HindiStrings : PanchangaStrings {
     override val notifRunningNowTitle = "स्थायी 'अभी चल रहा है' नोटिफिकेशन"
     override val notifRunningNowSubtitle = "नोटिफिकेशन पैनल में सक्रिय होरा, तत्व, नाड़ी व तिथि पिन रखें (तत्व बदलने पर हल्की घंटी बजेगी)"
     override val notifRunningNowTurnOffAction = "बंद करें"
+    override val notifHealthCheckTitle = "नोटिफिकेशन स्वास्थ्य जाँच (Health Check)"
+    override val notifHealthCheckRunButton = "अभी जाँचें"
+    override val notifHealthStatusReady = "सब तैयार"
+    override val notifHealthStatusWarning = "सुझाव"
+    override val notifHealthStatusBlocked = "ध्यान आवश्यक"
 }

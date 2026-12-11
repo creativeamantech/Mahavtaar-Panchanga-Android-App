@@ -35,6 +35,9 @@ import androidx.compose.material.icons.rounded.AccessAlarm
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MusicNote
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
@@ -52,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -61,6 +66,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -90,6 +96,8 @@ import com.mahavtaar.panchanga.domain.model.AlertAudioSettings
 import com.mahavtaar.panchanga.domain.model.AlertDeliveryMode
 import com.mahavtaar.panchanga.domain.model.AppLanguage
 import com.mahavtaar.panchanga.domain.model.BuiltinVedicTone
+import com.mahavtaar.panchanga.domain.model.GlobalSearchMatcher
+import com.mahavtaar.panchanga.domain.model.HealthActionType
 import com.mahavtaar.panchanga.domain.model.NotificationPreset
 import com.mahavtaar.panchanga.domain.model.NotificationRule
 import com.mahavtaar.panchanga.domain.model.ScheduledAlertItem
@@ -130,6 +138,8 @@ fun NotificationStudioScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingEnableRunningNow by remember { mutableStateOf(false) }
+    var pendingTestRule by remember { mutableStateOf<com.mahavtaar.panchanga.domain.model.NotificationRule?>(null) }
+    var pendingSampleTestAlert by remember { mutableStateOf(false) }
     var showNotifyPermissionRationale by remember { mutableStateOf(false) }
     var showExactAlarmRationale by remember { mutableStateOf(false) }
     var didApplyInitialFocus by remember(focusEventTypeName) { mutableStateOf(false) }
@@ -142,6 +152,19 @@ fun NotificationStudioScreen(
                 viewModel.togglePersistentRunningNotification(true)
             }
             pendingEnableRunningNow = false
+        }
+        val testRule = pendingTestRule
+        if (testRule != null) {
+            if (granted) {
+                viewModel.testRule(testRule)
+            }
+            pendingTestRule = null
+        }
+        if (pendingSampleTestAlert) {
+            if (granted) {
+                viewModel.runSampleHealthTestAlert()
+            }
+            pendingSampleTestAlert = false
         }
         viewModel.refreshPermissionsAndSchedule(silent = false)
     }
@@ -196,6 +219,8 @@ fun NotificationStudioScreen(
             onDismiss = {
                 showNotifyPermissionRationale = false
                 pendingEnableRunningNow = false
+                pendingTestRule = null
+                pendingSampleTestAlert = false
             }
         )
     }
@@ -236,7 +261,14 @@ fun NotificationStudioScreen(
             currentlyPlayingKey = state.currentlyPlayingKey,
             onDismiss = viewModel::closeRuleEditor,
             onSave = viewModel::saveRule,
-            onTestNow = viewModel::testRule,
+            onTestNow = { ruleToTest ->
+                if (state.hasNotificationPermission || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    viewModel.testRule(ruleToTest)
+                } else {
+                    pendingTestRule = ruleToTest
+                    showNotifyPermissionRationale = true
+                }
+            },
             onPlayTunePreview = viewModel::playTunePreview,
             onPlayRecording = viewModel::playRecording,
             onStopPreview = viewModel::stopAudioPreview
@@ -338,6 +370,54 @@ fun NotificationStudioScreen(
                     )
                 }
 
+                // Live Notification Health Check Diagnostics Card
+                item(key = "notification_health_check") {
+                    NotificationHealthCheckCard(
+                        report = state.healthReport,
+                        isRunning = state.isRunningHealthCheck,
+                        isHindi = isHindi,
+                        strings = strings,
+                        onRunCheck = viewModel::runHealthCheck,
+                        onAction = { actionType ->
+                            when (actionType) {
+                                HealthActionType.NONE -> Unit
+                                HealthActionType.REQUEST_NOTIFICATION_PERMISSION -> {
+                                    showNotifyPermissionRationale = true
+                                }
+                                HealthActionType.OPEN_EXACT_ALARM_SETTINGS -> {
+                                    showExactAlarmRationale = true
+                                }
+                                HealthActionType.OPEN_ALERTS_CHANNEL_SETTINGS -> {
+                                    openAppChannelSettings(context, "panchanga_vedic_alerts_banner_v2")
+                                }
+                                HealthActionType.OPEN_RUNNING_CHANNEL_SETTINGS -> {
+                                    openAppChannelSettings(context, "panchanga_running_now_persistent")
+                                }
+                                HealthActionType.ENABLE_MASTER_ALERTS -> {
+                                    viewModel.toggleMasterEnabled(true)
+                                }
+                                HealthActionType.CLEAR_MANUAL_DND -> {
+                                    viewModel.clearManualDndFromHealthCheck()
+                                }
+                                HealthActionType.OPEN_QUIET_HOURS_TAB -> {
+                                    viewModel.selectTab(1)
+                                }
+                                HealthActionType.RESCHEDULE_ALERTS -> {
+                                    viewModel.refreshPermissionsAndSchedule(silent = false)
+                                }
+                                HealthActionType.RUN_SAMPLE_TEST_ALERT -> {
+                                    if (state.hasNotificationPermission || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                                        viewModel.runSampleHealthTestAlert()
+                                    } else {
+                                        pendingSampleTestAlert = true
+                                        showNotifyPermissionRationale = true
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+
                 // 3-Tab Large-Font-Safe Selector
                 item(key = "studio_tabs") {
                     val tabIndices = listOf(0, 1, 2)
@@ -358,7 +438,7 @@ fun NotificationStudioScreen(
 
                 when (state.selectedTab) {
                     0 -> {
-                        // 1-Tap Notification Presets
+                        // Compact 1-Tap Notification Presets
                         item(key = "notification_presets") {
                             NotificationPresetsCard(
                                 rules = state.rules,
@@ -368,32 +448,117 @@ fun NotificationStudioScreen(
                             )
                         }
 
-                        // Category Filter Bar
+                        // Bilingual Alert Search + Active Only Toggle
+                        item(key = "alert_search_and_active") {
+                            AlertSearchAndActiveBar(
+                                query = state.searchQuery,
+                                showEnabledOnly = state.showEnabledOnly,
+                                enabledCount = state.rules.count { it.isEnabled },
+                                totalCount = state.rules.size,
+                                isHindi = isHindi,
+                                onQueryChange = viewModel::setSearchQuery,
+                                onToggleEnabledOnly = viewModel::toggleShowEnabledOnly
+                            )
+                        }
+
+                        // Category Filter Bar with live enabled/total counts
                         item(key = "category_chips") {
                             CategoryFilterBar(
+                                rules = state.rules,
                                 selectedCategory = state.selectedCategory,
                                 strings = strings,
                                 onSelect = viewModel::selectCategory
                             )
                         }
 
-                        val filteredRules = if (state.selectedCategory == null) {
-                            state.rules
-                        } else {
-                            state.rules.filter { it.eventType.category == state.selectedCategory }
-                        }
+                        val filteredRules = filterNotificationRules(
+                            rules = state.rules,
+                            selectedCategory = state.selectedCategory,
+                            searchQuery = state.searchQuery,
+                            showEnabledOnly = state.showEnabledOnly
+                        )
 
-                        items(filteredRules, key = { it.eventType.name }) { rule ->
-                            EventRuleCard(
-                                rule = rule,
-                                voiceRecordings = state.voiceRecordings,
-                                isHindi = isHindi,
-                                strings = strings,
-                                onToggleEnabled = { enabled ->
-                                    viewModel.toggleEventEnabled(rule.eventType, enabled)
-                                },
-                                onCustomizeClick = { viewModel.openRuleEditor(rule) }
-                            )
+                        if (filteredRules.isEmpty()) {
+                            item(key = "notif_empty_filtered") {
+                                PanchangaCard {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isHindi) "कोई मिलान अलर्ट नहीं मिला" else "No matching alerts found",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (isHindi) {
+                                                "खोज शब्द बदलें या सभी श्रेणियाँ देखने के लिए फ़िल्टर साफ़ करें।"
+                                            } else {
+                                                "Try a different keyword or clear filters to browse all Vedic alerts."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                viewModel.setSearchQuery("")
+                                                viewModel.selectCategory(null)
+                                                if (state.showEnabledOnly) viewModel.toggleShowEnabledOnly()
+                                            },
+                                            modifier = Modifier.testTag("notif_clear_filters_btn")
+                                        ) {
+                                            Text(if (isHindi) "फ़िल्टर साफ़ करें" else "Clear Filters")
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (state.selectedCategory == null) {
+                            val grouped = VedicAlertCategory.entries.mapNotNull { cat ->
+                                val catRules = filteredRules.filter { it.eventType.category == cat }
+                                if (catRules.isEmpty()) null else cat to catRules
+                            }
+                            val autoExpandAll = state.searchQuery.isNotBlank()
+                            grouped.forEach { (category, catRules) ->
+                                val isExpanded = autoExpandAll || category !in state.collapsedCategories
+                                val enabledInCat = catRules.count { it.isEnabled }
+                                item(key = "cat_header_${category.name}") {
+                                    CollapsibleAlertCategoryHeader(
+                                        category = category,
+                                        title = categoryLabelFor(category, strings),
+                                        enabledCount = enabledInCat,
+                                        totalCount = catRules.size,
+                                        isExpanded = isExpanded,
+                                        onToggle = { viewModel.toggleCategoryCollapsed(category) }
+                                    )
+                                }
+                                if (isExpanded) {
+                                    items(catRules, key = { it.eventType.name }) { rule ->
+                                        EventRuleCard(
+                                            rule = rule,
+                                            voiceRecordings = state.voiceRecordings,
+                                            isHindi = isHindi,
+                                            strings = strings,
+                                            onToggleEnabled = { enabled ->
+                                                viewModel.toggleEventEnabled(rule.eventType, enabled)
+                                            },
+                                            onCustomizeClick = { viewModel.openRuleEditor(rule) }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            items(filteredRules, key = { it.eventType.name }) { rule ->
+                                EventRuleCard(
+                                    rule = rule,
+                                    voiceRecordings = state.voiceRecordings,
+                                    isHindi = isHindi,
+                                    strings = strings,
+                                    onToggleEnabled = { enabled ->
+                                        viewModel.toggleEventEnabled(rule.eventType, enabled)
+                                    },
+                                    onCustomizeClick = { viewModel.openRuleEditor(rule) }
+                                )
+                            }
                         }
                     }
 
@@ -549,7 +714,6 @@ private fun PermissionWarningBanner(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NotificationPresetsCard(
     rules: List<NotificationRule>,
@@ -566,28 +730,18 @@ private fun NotificationPresetsCard(
         )
     }
 
-    PanchangaCard {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            text = if (isHindi) "1-टैप अलर्ट प्रीसेट" else "1-Tap Alert Presets",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = if (isHindi) {
-                "तुरंत चुने हुए नियम लागू करें — आपके कस्टम स्वर व ध्वनियाँ सुरक्षित रहेंगी"
-            } else {
-                "Apply a curated alert set in one tap — your custom tones and voices stay untouched"
-            },
-            style = MaterialTheme.typography.bodySmall,
+            text = if (isHindi) "1-टैप प्रीसेट" else "1-Tap Presets",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(8.dp))
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+        LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth()
         ) {
-            selectablePresets.forEach { preset ->
+            items(selectablePresets, key = { it.name }) { preset ->
                 val isActive = masterEnabled && enabledTypes == preset.enabledEventTypes()
                 FilterChip(
                     selected = isActive,
@@ -595,7 +749,7 @@ private fun NotificationPresetsCard(
                     label = {
                         Text(
                             text = if (isHindi) preset.titleHi else preset.titleEn,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     },
@@ -606,6 +760,172 @@ private fun NotificationPresetsCard(
             }
         }
     }
+}
+
+@Composable
+internal fun AlertSearchAndActiveBar(
+    query: String,
+    showEnabledOnly: Boolean,
+    enabledCount: Int,
+    totalCount: Int,
+    isHindi: Boolean,
+    onQueryChange: (String) -> Unit,
+    onToggleEnabledOnly: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            placeholder = {
+                Text(
+                    text = if (isHindi) {
+                        "अलर्ट खोजें (जैसे: राहु, अग्निहोत्र, स्वर, होरा…)"
+                    } else {
+                        "Search alerts (e.g. Rahu, Agnihotra, Swara, Hora…)"
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            leadingIcon = {
+                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(20.dp))
+            },
+            trailingIcon = {
+                if (query.isNotBlank()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = if (isHindi) "साफ़ करें" else "Clear",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("notif_search_input")
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            FilterChip(
+                selected = showEnabledOnly,
+                onClick = onToggleEnabledOnly,
+                label = {
+                    Text(
+                        text = if (isHindi) "केवल सक्रिय ($enabledCount)" else "Active Only ($enabledCount)",
+                        maxLines = 1
+                    )
+                },
+                modifier = Modifier.testTag("notif_filter_active_only")
+            )
+            Text(
+                text = if (isHindi) "$enabledCount / $totalCount चालू" else "$enabledCount of $totalCount enabled",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+internal fun CollapsibleAlertCategoryHeader(
+    category: VedicAlertCategory,
+    title: String,
+    enabledCount: Int,
+    totalCount: Int,
+    isExpanded: Boolean,
+    onToggle: () -> Unit
+) {
+    val accent = categoryAccentColor(category)
+    val icon = categoryIcon(category)
+    Surface(
+        onClick = onToggle,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("notif_cat_header_${category.name.lowercase()}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = accent.copy(alpha = 0.14f)
+            ) {
+                Text(
+                    text = "$enabledCount/$totalCount",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = accent,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            Icon(
+                imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+internal fun filterNotificationRules(
+    rules: List<NotificationRule>,
+    selectedCategory: VedicAlertCategory?,
+    searchQuery: String,
+    showEnabledOnly: Boolean
+): List<NotificationRule> {
+    return rules.filter { rule ->
+        val matchesCategory = selectedCategory == null || rule.eventType.category == selectedCategory
+        val matchesEnabled = !showEnabledOnly || rule.isEnabled
+        val matchesQuery = searchQuery.isBlank() || GlobalSearchMatcher.scoreMatch(
+            query = searchQuery,
+            primaryEn = rule.eventType.titleEn,
+            primaryHi = rule.eventType.titleHi,
+            secondaryEn = rule.eventType.descriptionEn,
+            secondaryHi = rule.eventType.descriptionHi,
+            keywords = "${rule.eventType.name} ${rule.eventType.category.name}"
+        ) > 0
+        matchesCategory && matchesEnabled && matchesQuery
+    }
+}
+
+internal fun categoryLabelFor(category: VedicAlertCategory, strings: PanchangaStrings): String = when (category) {
+    VedicAlertCategory.TATTVA -> strings.notifCategoryTattva
+    VedicAlertCategory.SWARA_NADI -> strings.notifCategorySwaraNadi
+    VedicAlertCategory.HORA -> strings.notifCategoryHora
+    VedicAlertCategory.MUHURTA -> strings.notifCategoryMuhurta
+    VedicAlertCategory.ANGAS_CELESTIAL -> strings.notifCategoryAngas
+    VedicAlertCategory.VRAT_FESTIVAL -> strings.notifCategoryVrats
 }
 
 @Composable
@@ -797,6 +1117,7 @@ private fun MasterNotificationHeroCard(
 
 @Composable
 private fun CategoryFilterBar(
+    rules: List<NotificationRule>,
     selectedCategory: VedicAlertCategory?,
     strings: PanchangaStrings,
     onSelect: (VedicAlertCategory?) -> Unit
@@ -816,10 +1137,18 @@ private fun CategoryFilterBar(
         modifier = Modifier.fillMaxWidth()
     ) {
         items(chips, key = { it.first?.name ?: "ALL" }) { (category, label) ->
+            val scoped = if (category == null) rules else rules.filter { it.eventType.category == category }
+            val enabled = scoped.count { it.isEnabled }
+            val total = scoped.size
             FilterChip(
                 selected = selectedCategory == category,
                 onClick = { onSelect(category) },
-                label = { Text(label) },
+                label = {
+                    Text(
+                        text = if (total > 0) "$label ($enabled/$total)" else label,
+                        maxLines = 1
+                    )
+                },
                 modifier = Modifier.testTag("notif_cat_${category?.name ?: "ALL"}")
             )
         }
@@ -1076,3 +1405,21 @@ internal fun formatEpochLocal(epochMs: Long, timezone: String, isHindi: Boolean 
     runCatching {
         TimeFormatters.formatLocalizedDateTimeWithSeconds(epochMs, timezone, isHindi)
     }.getOrDefault("--:--:--")
+
+private fun openAppChannelSettings(context: android.content.Context, channelId: String) {
+    val launched = runCatching {
+        val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+        }
+        context.startActivity(intent)
+    }.isSuccess
+    if (!launched) {
+        runCatching {
+            val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+            context.startActivity(fallback)
+        }
+    }
+}

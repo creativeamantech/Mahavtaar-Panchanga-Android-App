@@ -106,7 +106,7 @@ class GlanceGlassWidgetsTest {
         assertEquals(PanchangaRoute to true, resolveWidgetDestinationRoute(WidgetDeepLinkDestination.PANCHANGA, adminPolicy))
         assertEquals(HoraRoute to true, resolveWidgetDestinationRoute(WidgetDeepLinkDestination.HORA, adminPolicy))
         assertEquals(TattvaRoute to false, resolveWidgetDestinationRoute(WidgetDeepLinkDestination.TATTVA, adminPolicy))
-        assertEquals(SwaraYogaRoute to false, resolveWidgetDestinationRoute(WidgetDeepLinkDestination.SWARA, adminPolicy))
+        assertEquals(SwaraYogaRoute(openCsvTable = false) to false, resolveWidgetDestinationRoute(WidgetDeepLinkDestination.SWARA, adminPolicy))
         assertEquals(TodayScheduleRoute to false, resolveWidgetDestinationRoute(WidgetDeepLinkDestination.SCHEDULE, adminPolicy))
 
         // Restricted policy without TATTVA/SWARA/SCHEDULE falls back safely to HomeRoute

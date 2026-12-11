@@ -57,6 +57,7 @@ import com.mahavtaar.panchanga.domain.model.PlanetTransitionEvent
 import com.mahavtaar.panchanga.ui.access.LocalAccessPolicy
 import com.mahavtaar.panchanga.ui.components.AuspiciousnessMeterBar
 import com.mahavtaar.panchanga.ui.components.ColorDot
+import com.mahavtaar.panchanga.ui.components.CompactDateSwitcherBar
 import com.mahavtaar.panchanga.ui.components.ErrorStateCard
 import com.mahavtaar.panchanga.ui.components.EventStartEndDateTimeView
 import com.mahavtaar.panchanga.ui.components.ExpandableInfoCard
@@ -89,6 +90,7 @@ fun PlanetaryPositionsScreen(
     val lang = LocalAppLanguage.current
     val strings = LocalStrings.current
     val ext = LocalExtendedStrings.current
+    val showNadiDetails = LocalAccessPolicy.current.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var chartStyle by remember { mutableStateOf(KundliChartStyle.NORTH_INDIAN) }
@@ -126,6 +128,18 @@ fun PlanetaryPositionsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                item(key = "planets_date_switcher") {
+                    CompactDateSwitcherBar(
+                        selectedDate = state.selectedDate,
+                        onPreviousDay = viewModel::onPreviousDay,
+                        onNextDay = viewModel::onNextDay,
+                        onSelectToday = viewModel::onSelectToday,
+                        onSelectDate = viewModel::onSelectDate,
+                        timezoneId = state.preferences.selectedLocation.timezone,
+                        tagPrefix = "planets_date"
+                    )
+                }
+
                 item(key = "planets_tabs") {
                     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         SegmentedButton(
@@ -218,11 +232,36 @@ fun PlanetaryPositionsScreen(
                                 item(key = "planets_header") {
                                     SectionHeader(strings.navagrahaLongitudesTitle, strings.computedAtSunrise(snap.sunrise, snap.timezone))
                                 }
+                                if (showNadiDetails) {
+                                    item(key = "gochar_nadi_rule_tab0") {
+                                        GocharNadiRuleBanner()
+                                    }
+                                    val activeGocharTransits = snap.upcomingTransits.filter {
+                                        it.type == "rasi" && isGocharWindowActive(it, state.nowMs)
+                                    }
+                                    if (activeGocharTransits.isNotEmpty()) {
+                                        item(key = "active_gochar_spotlight_tab0") {
+                                            ActiveGocharNadiSpotlightCard(
+                                                activeTransits = activeGocharTransits,
+                                                nowMs = state.nowMs,
+                                                timezone = snap.timezone
+                                            )
+                                        }
+                                    }
+                                }
                                 items(items = snap.planets, key = { it.id }) { planet ->
-                                    val nextRasi = snap.upcomingTransits.firstOrNull { it.planetId == planet.id && it.type == "rasi" && it.timestampMs >= state.nowMs }
-                                    val nextNak = snap.upcomingTransits.firstOrNull { it.planetId == planet.id && it.type == "nakshatra" && it.timestampMs >= state.nowMs }
+                                    val activeRasiGochar = snap.upcomingTransits.firstOrNull {
+                                        it.planetId == planet.id && it.type == "rasi" && isGocharWindowActive(it, state.nowMs)
+                                    }
+                                    val nextRasi = snap.upcomingTransits.firstOrNull {
+                                        it.planetId == planet.id && it.type == "rasi" && it.timestampMs > state.nowMs
+                                    }
+                                    val nextNak = snap.upcomingTransits.firstOrNull {
+                                        it.planetId == planet.id && it.type == "nakshatra" && it.timestampMs > state.nowMs
+                                    }
                                     PlanetPositionCard(
                                         planet = planet,
+                                        activeRasiGochar = activeRasiGochar,
                                         nextRasi = nextRasi,
                                         nextNak = nextNak,
                                         nowMs = state.nowMs,
@@ -290,12 +329,27 @@ fun PlanetaryPositionsScreen(
                                         FilterChip(selected = transitFilter == TransitTimelineFilter.TODAY, onClick = { transitFilter = TransitTimelineFilter.TODAY }, label = { Text(ext.transitFilterToday) }, modifier = Modifier.testTag("transit_filter_today"))
                                     }
                                 }
+                                if (showNadiDetails) {
+                                    item(key = "gochar_nadi_rule_tab2") {
+                                        GocharNadiRuleBanner()
+                                    }
+                                }
                                 val filteredTransits = snap.upcomingTransits.filter { t ->
                                     when (transitFilter) {
                                         TransitTimelineFilter.ALL -> true
                                         TransitTimelineFilter.RASI -> t.type == "rasi"
                                         TransitTimelineFilter.NAKSHATRA -> t.type == "nakshatra"
-                                        TransitTimelineFilter.TODAY -> t.isToday
+                                        TransitTimelineFilter.TODAY -> t.isToday || isGocharWindowActive(t, state.nowMs)
+                                    }
+                                }
+                                val activeFiltered = filteredTransits.filter { isGocharWindowActive(it, state.nowMs) }
+                                if (activeFiltered.isNotEmpty() && showNadiDetails) {
+                                    item(key = "active_gochar_spotlight_tab2") {
+                                        ActiveGocharNadiSpotlightCard(
+                                            activeTransits = activeFiltered,
+                                            nowMs = state.nowMs,
+                                            timezone = snap.timezone
+                                        )
                                     }
                                 }
                                 val todayHits = filteredTransits.filter { it.isToday }
@@ -317,10 +371,18 @@ fun PlanetaryPositionsScreen(
 
             val currentSnap = (state.content as? DailyContentState.Success)?.snapshot
             inspectedPlanet?.let { planet ->
-                val nextRasi = currentSnap?.upcomingTransits?.firstOrNull { it.planetId == planet.id && it.type == "rasi" && it.timestampMs >= state.nowMs }
-                val nextNak = currentSnap?.upcomingTransits?.firstOrNull { it.planetId == planet.id && it.type == "nakshatra" && it.timestampMs >= state.nowMs }
+                val activeRasiGochar = currentSnap?.upcomingTransits?.firstOrNull {
+                    it.planetId == planet.id && it.type == "rasi" && isGocharWindowActive(it, state.nowMs)
+                }
+                val nextRasi = currentSnap?.upcomingTransits?.firstOrNull {
+                    it.planetId == planet.id && it.type == "rasi" && it.timestampMs > state.nowMs
+                }
+                val nextNak = currentSnap?.upcomingTransits?.firstOrNull {
+                    it.planetId == planet.id && it.type == "nakshatra" && it.timestampMs > state.nowMs
+                }
                 GrahaInspectorSheet(
                     planet = planet,
+                    activeRasiGochar = activeRasiGochar,
                     nextRasi = nextRasi,
                     nextNak = nextNak,
                     nowMs = state.nowMs,
@@ -336,6 +398,7 @@ fun PlanetaryPositionsScreen(
 @Composable
 private fun PlanetPositionCard(
     planet: PlanetPosition,
+    activeRasiGochar: PlanetTransitionEvent?,
     nextRasi: PlanetTransitionEvent?,
     nextNak: PlanetTransitionEvent?,
     nowMs: Long,
@@ -346,10 +409,12 @@ private fun PlanetPositionCard(
     val lang = LocalAppLanguage.current
     val strings = LocalStrings.current
     val ext = LocalExtendedStrings.current
+    val showNadiDetails = LocalAccessPolicy.current.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)
     val titleText = if (lang == AppLanguage.HINDI) VedicLocalizer.planetName(planet.id, planet.name, lang) else "${planet.name} (${planet.sanskritName})"
     val rasiText = VedicLocalizer.rasiName(planet.rasiNumber, planet.rasi, lang)
+    val nextRasiNum = nextRasi?.toRasiNumber ?: planet.resolvedNextRasiNumber
+    val nextRasiText = VedicLocalizer.rasiNameByZeroIndex((nextRasiNum - 1).coerceIn(0, 11), lang)
     val nakText = VedicLocalizer.nakshatraName(planet.nakshatraNumber, planet.nakshatra, lang)
-    val (_, rasiNadi) = VedicGlossaryCatalog.rasiNadiBadge(planet.rasiNumber, lang)
     var expanded by remember(planet.id) { mutableStateOf(false) }
 
     ExpandableInfoCard(
@@ -371,18 +436,27 @@ private fun PlanetPositionCard(
             }
         },
         summaryContent = {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (LocalAccessPolicy.current.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)) {
-                    SwaraNadiBadge(nadi = rasiNadi)
+            if (planet.isRetrograde || planet.isCombust) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (planet.isRetrograde) StatusPill(strings.retrogradeBadge, vedic.caution, vedic.cautionContainer)
+                    if (planet.isCombust) StatusPill(strings.combustBadge, vedic.inauspicious, vedic.inauspiciousContainer)
                 }
-                if (planet.isRetrograde) StatusPill(strings.retrogradeBadge, vedic.caution, vedic.cautionContainer)
-                if (planet.isCombust) StatusPill(strings.combustBadge, vedic.inauspicious, vedic.inauspiciousContainer)
+                Spacer(modifier = Modifier.height(6.dp))
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            if (showNadiDetails) {
+                PlanetGocharNadiSummaryBlock(
+                    planet = planet,
+                    activeRasiGochar = activeRasiGochar,
+                    nextRasi = nextRasi,
+                    nowMs = nowMs,
+                    timezone = timezone
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
             AuspiciousnessMeterBar(
                 progress = (planet.progressPercent.coerceIn(0, 100)) / 100f,
                 accentColor = MaterialTheme.colorScheme.primary,
-                label = rasiText,
+                label = "$rasiText → $nextRasiText",
                 trailingValue = "${planet.progressPercent}%"
             )
         }
@@ -401,14 +475,32 @@ private fun PlanetPositionCard(
             )
         }
         nextRasi?.let { tr ->
-            val rem = VedicGlossaryCatalog.formatLiveCountdown((tr.timestampMs - nowMs).coerceAtLeast(0L), lang)
-            val exact = VedicLocalizer.formatDateTimeWithSeconds(tr.timestampMs, timezone, lang)
-            Text("${ext.nextRasiIngressLabel}: ${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)} · $exact ($rem)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+            if (showNadiDetails) {
+                TransitGocharWindowBox(
+                    transit = tr,
+                    nowMs = nowMs,
+                    timezone = timezone,
+                    titleOverride = "${ext.nextRasiIngressLabel}: ${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)}"
+                )
+            } else {
+                val rem = VedicGlossaryCatalog.formatLiveCountdown((tr.timestampMs - nowMs).coerceAtLeast(0L), lang)
+                val exact = VedicLocalizer.formatDateTimeWithSeconds(tr.timestampMs, timezone, lang)
+                Text("${ext.nextRasiIngressLabel}: ${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)} · $exact ($rem)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+            }
         }
         nextNak?.let { tr ->
-            val rem = VedicGlossaryCatalog.formatLiveCountdown((tr.timestampMs - nowMs).coerceAtLeast(0L), lang)
-            val exact = VedicLocalizer.formatDateTimeWithSeconds(tr.timestampMs, timezone, lang)
-            Text("${ext.nextNakshatraIngressLabel}: ${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)} · $exact ($rem)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+            if (showNadiDetails) {
+                TransitGocharWindowBox(
+                    transit = tr,
+                    nowMs = nowMs,
+                    timezone = timezone,
+                    titleOverride = "${ext.nextNakshatraIngressLabel}: ${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)}"
+                )
+            } else {
+                val rem = VedicGlossaryCatalog.formatLiveCountdown((tr.timestampMs - nowMs).coerceAtLeast(0L), lang)
+                val exact = VedicLocalizer.formatDateTimeWithSeconds(tr.timestampMs, timezone, lang)
+                Text("${ext.nextNakshatraIngressLabel}: ${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)} · $exact ($rem)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+            }
         }
         OutlinedButton(onClick = onInspect, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -422,6 +514,7 @@ private fun PlanetPositionCard(
 @Composable
 private fun GrahaInspectorSheet(
     planet: PlanetPosition,
+    activeRasiGochar: PlanetTransitionEvent?,
     nextRasi: PlanetTransitionEvent?,
     nextNak: PlanetTransitionEvent?,
     nowMs: Long,
@@ -432,20 +525,24 @@ private fun GrahaInspectorSheet(
     val lang = LocalAppLanguage.current
     val strings = LocalStrings.current
     val ext = LocalExtendedStrings.current
+    val showNadiDetails = LocalAccessPolicy.current.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)
     val rasiText = VedicLocalizer.rasiName(planet.rasiNumber, planet.rasi, lang)
+    val nextRasiNum = nextRasi?.toRasiNumber ?: planet.resolvedNextRasiNumber
+    val nextRasiText = VedicLocalizer.rasiNameByZeroIndex((nextRasiNum - 1).coerceIn(0, 11), lang)
     val nakText = VedicLocalizer.nakshatraName(planet.nakshatraNumber, planet.nakshatra, lang)
-    val (_, rasiNadi) = VedicGlossaryCatalog.rasiNadiBadge(planet.rasiNumber, lang)
 
     InspectorBottomSheetFrame(
         title = "${planet.symbol} ${if (lang == AppLanguage.HINDI) VedicLocalizer.planetName(planet.id, planet.name, lang) else "${planet.name} (${planet.sanskritName})"}",
         subtitle = "$rasiText · ${planet.degreesInRasi}",
         icon = Icons.Rounded.Public,
         accentColor = when {
+            activeRasiGochar != null -> vedic.auspicious
             planet.isCombust -> vedic.inauspicious
             planet.isRetrograde -> vedic.caution
             else -> MaterialTheme.colorScheme.primary
         },
         statusLabel = when {
+            activeRasiGochar != null -> if (lang == AppLanguage.HINDI) "सक्रिय गोचर" else "LIVE Gochar"
             planet.isCombust -> strings.combustBadge
             planet.isRetrograde -> strings.retrogradeBadge
             else -> "${planet.progressPercent}%"
@@ -456,7 +553,7 @@ private fun GrahaInspectorSheet(
         AuspiciousnessMeterBar(
             progress = (planet.progressPercent.coerceIn(0, 100)) / 100f,
             accentColor = MaterialTheme.colorScheme.primary,
-            label = "${ext.rasiNumberPrefix}${planet.rasiNumber} $rasiText",
+            label = "${ext.rasiNumberPrefix}${planet.rasiNumber} $rasiText → $nextRasiText",
             trailingValue = "${planet.progressPercent}%"
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -485,36 +582,62 @@ private fun GrahaInspectorSheet(
                 modifier = Modifier.weight(1f)
             )
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (LocalAccessPolicy.current.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)) {
-                SwaraNadiBadge(nadi = rasiNadi)
+        if (planet.isRetrograde || planet.isCombust) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (planet.isRetrograde) StatusPill(strings.retrogradeBadge, vedic.caution, vedic.cautionContainer)
+                if (planet.isCombust) StatusPill(strings.combustBadge, vedic.inauspicious, vedic.inauspiciousContainer)
             }
-            if (planet.isRetrograde) StatusPill(strings.retrogradeBadge, vedic.caution, vedic.cautionContainer)
-            if (planet.isCombust) StatusPill(strings.combustBadge, vedic.inauspicious, vedic.inauspiciousContainer)
+        }
+        if (showNadiDetails) {
+            PlanetGocharNadiSummaryBlock(
+                planet = planet,
+                activeRasiGochar = activeRasiGochar,
+                nextRasi = nextRasi,
+                nowMs = nowMs,
+                timezone = timezone
+            )
         }
         if (nextRasi != null || nextNak != null) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             nextRasi?.let { tr ->
-                val rem = VedicGlossaryCatalog.formatLiveCountdown((tr.timestampMs - nowMs).coerceAtLeast(0L), lang)
-                val exact = VedicLocalizer.formatDateTimeWithSeconds(tr.timestampMs, timezone, lang)
-                TelemetryStatTile(
-                    label = ext.nextRasiIngressLabel,
-                    value = "${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)} · $exact",
-                    caption = rem,
-                    valueColor = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (showNadiDetails) {
+                    TransitGocharWindowBox(
+                        transit = tr,
+                        nowMs = nowMs,
+                        timezone = timezone,
+                        titleOverride = "${ext.nextRasiIngressLabel}: ${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)}"
+                    )
+                } else {
+                    val rem = VedicGlossaryCatalog.formatLiveCountdown((tr.timestampMs - nowMs).coerceAtLeast(0L), lang)
+                    val exact = VedicLocalizer.formatDateTimeWithSeconds(tr.timestampMs, timezone, lang)
+                    TelemetryStatTile(
+                        label = ext.nextRasiIngressLabel,
+                        value = "${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)} · $exact",
+                        caption = rem,
+                        valueColor = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
             nextNak?.let { tr ->
-                val rem = VedicGlossaryCatalog.formatLiveCountdown((tr.timestampMs - nowMs).coerceAtLeast(0L), lang)
-                val exact = VedicLocalizer.formatDateTimeWithSeconds(tr.timestampMs, timezone, lang)
-                TelemetryStatTile(
-                    label = ext.nextNakshatraIngressLabel,
-                    value = "${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)} · $exact",
-                    caption = rem,
-                    valueColor = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (showNadiDetails) {
+                    TransitGocharWindowBox(
+                        transit = tr,
+                        nowMs = nowMs,
+                        timezone = timezone,
+                        titleOverride = "${ext.nextNakshatraIngressLabel}: ${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)}"
+                    )
+                } else {
+                    val rem = VedicGlossaryCatalog.formatLiveCountdown((tr.timestampMs - nowMs).coerceAtLeast(0L), lang)
+                    val exact = VedicLocalizer.formatDateTimeWithSeconds(tr.timestampMs, timezone, lang)
+                    TelemetryStatTile(
+                        label = ext.nextNakshatraIngressLabel,
+                        value = "${VedicLocalizer.transitValue(tr.type, tr.toValue, tr.toSanskrit, lang)} · $exact",
+                        caption = rem,
+                        valueColor = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -527,6 +650,7 @@ private fun TransitDetailCard(transit: PlanetTransitionEvent, nowMs: Long, timez
     val lang = LocalAppLanguage.current
     val strings = LocalStrings.current
     val ext = LocalExtendedStrings.current
+    val showNadiDetails = LocalAccessPolicy.current.hasFeature(AppFeatureKey.TATTVA_NADI_DETAILS)
     val planetDisplay = VedicLocalizer.planetName(transit.planetId, transit.planetName, lang)
     val fromDisplay = VedicLocalizer.transitValue(transit.type, transit.fromValue, transit.fromSanskrit, lang)
     val toDisplay = VedicLocalizer.transitValue(transit.type, transit.toValue, transit.toSanskrit, lang)
@@ -536,17 +660,43 @@ private fun TransitDetailCard(transit: PlanetTransitionEvent, nowMs: Long, timez
     } else {
         transit.specialName ?: "${transit.symbol} ${transit.planetName} ${transit.type.replaceFirstChar { it.uppercase() }}"
     }
-    val countdown = VedicGlossaryCatalog.formatLiveCountdown((transit.timestampMs - nowMs).coerceAtLeast(0L), lang)
+    val (gocharStartMs, gocharEndMs) = resolveGocharWindow(transit)
+    val isActiveWindow = nowMs in gocharStartMs..gocharEndMs
+    val isWindowDone = nowMs > gocharEndMs
+    val countdown = VedicGlossaryCatalog.formatLiveCountdown((gocharStartMs - nowMs).coerceAtLeast(0L), lang)
+    val activeRemaining = VedicGlossaryCatalog.formatLiveCountdown((gocharEndMs - nowMs).coerceAtLeast(0L), lang)
     val exactTimestamp = VedicLocalizer.formatDateTimeWithSeconds(transit.timestampMs, timezone, lang)
 
-    PanchangaCard {
+    PanchangaCard(
+        containerColor = if (isActiveWindow) vedic.auspiciousContainer.copy(alpha = 0.28f) else MaterialTheme.colorScheme.surface
+    ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(headline, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-            StatusPill(countdown, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.tertiaryContainer)
+            when {
+                isActiveWindow -> StatusPill(
+                    label = if (lang == AppLanguage.HINDI) "● सक्रिय · शेष $activeRemaining" else "● LIVE · $activeRemaining left",
+                    textColor = vedic.auspicious,
+                    containerColor = vedic.auspiciousContainer
+                )
+                isWindowDone -> StatusPill(
+                    label = if (lang == AppLanguage.HINDI) "1 घं पूर्ण" else "1h Complete",
+                    textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                )
+                else -> StatusPill(countdown, MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.tertiaryContainer)
+            }
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text("$fromDisplay → $toDisplay", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
         Text("$dayDisplay · $exactTimestamp", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (showNadiDetails) {
+            Spacer(modifier = Modifier.height(8.dp))
+            TransitGocharWindowBox(
+                transit = transit,
+                nowMs = nowMs,
+                timezone = timezone
+            )
+        }
         if (transit.punyaKala != null || transit.mahaPunyaKala != null) {
             Spacer(modifier = Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

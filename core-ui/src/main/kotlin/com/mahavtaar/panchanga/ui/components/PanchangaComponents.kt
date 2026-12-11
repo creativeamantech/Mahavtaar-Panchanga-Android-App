@@ -1,5 +1,17 @@
 package com.mahavtaar.panchanga.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -47,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -307,41 +320,150 @@ fun LiveNowClarityBanner(
     sentence: String,
     accentColor: Color,
     containerColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    categoryLabel: String? = null,
+    trailingText: String? = null
 ) {
     val lang = LocalAppLanguage.current
-    val nowTag = if (lang == AppLanguage.HINDI) "अभी" else "NOW"
+    val nowTag = if (lang == AppLanguage.HINDI) "अभी" else "LIVE"
+    val pulseTransition = rememberInfiniteTransition(label = "clarity_banner_pulse")
+    val haloScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.9f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "clarity_halo_scale"
+    )
+    val haloAlpha by pulseTransition.animateFloat(
+        initialValue = 0.55f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "clarity_halo_alpha"
+    )
+    val bannerBrush = Brush.horizontalGradient(
+        colors = listOf(
+            accentColor.copy(alpha = 0.16f),
+            containerColor.copy(alpha = 0.78f),
+            containerColor.copy(alpha = 0.50f)
+        )
+    )
+
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = containerColor.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.40f))
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("live_now_clarity_banner"),
+        shape = RoundedCornerShape(14.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.36f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(bannerBrush)
+                .padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = accentColor
-            ) {
-                Text(
-                    text = nowTag,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    maxLines = 1
-                )
-            }
-            Text(
-                text = sentence,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
+            Box(
+                modifier = Modifier
+                    .width(3.5.dp)
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(accentColor)
             )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = accentColor
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.size(8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .scale(haloScale)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = haloAlpha))
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White)
+                                )
+                            }
+                            Text(
+                                text = nowTag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (!categoryLabel.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = accentColor.copy(alpha = 0.14f),
+                            border = BorderStroke(0.75.dp, accentColor.copy(alpha = 0.32f))
+                        ) {
+                            Text(
+                                text = categoryLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accentColor,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (!trailingText.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.weight(1f))
+                        Text(
+                            text = trailingText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accentColor,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                AnimatedContent(
+                    targetState = sentence,
+                    transitionSpec = {
+                        (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 4 }) togetherWith
+                            (fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 4 })
+                    },
+                    label = "clarity_sentence_transition"
+                ) { animatedSentence ->
+                    Text(
+                        text = animatedSentence,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
     }
 }
@@ -464,12 +586,76 @@ fun DateLocationHeaderBar(
             }
         }
 
-        // Date switcher row
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
+        CompactDateSwitcherBar(
+            selectedDate = selectedDate,
+            onPreviousDay = onPreviousDay,
+            onNextDay = onNextDay,
+            onSelectToday = onSelectToday,
+            onSelectDate = onSelectDate
+        )
+    }
+}
+
+/**
+ * Reusable compact date switcher strip with previous/next day arrows, Material 3 DatePickerDialog,
+ * and one-tap Today reset. Shared across all pages so changing the date anywhere immediately
+ * synchronizes calculations system-wide via PanchangaSessionHolder.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CompactDateSwitcherBar(
+    selectedDate: LocalDate,
+    onPreviousDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onSelectToday: () -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
+    modifier: Modifier = Modifier,
+    timezoneId: String? = null,
+    contextLabel: String? = null,
+    tagPrefix: String = "date"
+) {
+    var showDatePicker by remember { mutableStateOf(false) }
+    val lang = LocalAppLanguage.current
+    val strings = LocalStrings.current
+    val todayInZone = remember(timezoneId) {
+        runCatching {
+            if (!timezoneId.isNullOrBlank()) LocalDate.now(java.time.ZoneId.of(timezoneId))
+            else LocalDate.now()
+        }.getOrElse { LocalDate.now() }
+    }
+    val isCustomDate = selectedDate != todayInZone
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (isCustomDate) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = if (isCustomDate) 1.4.dp else 1.dp,
+            color = if (isCustomDate) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("${tagPrefix}_switcher_bar")
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (!contextLabel.isNullOrBlank()) {
+                Text(
+                    text = contextLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp)
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -479,7 +665,7 @@ fun DateLocationHeaderBar(
             ) {
                 IconButton(
                     onClick = onPreviousDay,
-                    modifier = Modifier.testTag("date_prev_button")
+                    modifier = Modifier.testTag("${tagPrefix}_prev_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ChevronLeft,
@@ -490,11 +676,13 @@ fun DateLocationHeaderBar(
 
                 Row(
                     modifier = Modifier
+                        .weight(1f, fill = false)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { showDatePicker = true }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .testTag("date_picker_trigger"),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                        .testTag("${tagPrefix}_picker_trigger"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CalendarMonth,
@@ -502,24 +690,32 @@ fun DateLocationHeaderBar(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = VedicLocalizer.formatHeaderDate(selectedDate, lang),
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontWeight = if (isCustomDate) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (isCustomDate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(
                         onClick = onSelectToday,
-                        modifier = Modifier.testTag("date_today_button")
+                        modifier = Modifier.testTag("${tagPrefix}_today_button")
                     ) {
-                        Text(strings.today, style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = strings.today,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isCustomDate) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isCustomDate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     IconButton(
                         onClick = onNextDay,
-                        modifier = Modifier.testTag("date_next_button")
+                        modifier = Modifier.testTag("${tagPrefix}_next_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
@@ -546,7 +742,7 @@ fun DateLocationHeaderBar(
                         }
                         showDatePicker = false
                     },
-                    modifier = Modifier.testTag("date_picker_confirm")
+                    modifier = Modifier.testTag("${tagPrefix}_picker_confirm")
                 ) {
                     Text(strings.select)
                 }

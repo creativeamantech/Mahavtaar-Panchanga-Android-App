@@ -94,6 +94,16 @@ class LiveRunningNotificationManager @Inject constructor(
         manager.createNotificationChannel(channel)
     }
 
+    fun isNotificationsGloballyEnabled(): Boolean =
+        NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+    fun isChannelEnabled(): Boolean {
+        if (!hasNotificationPermission() || !isNotificationsGloballyEnabled()) return false
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return true
+        val channel = manager.getNotificationChannel(CHANNEL_ID) ?: return true
+        return channel.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
     fun hasNotificationPermission(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(
@@ -170,8 +180,16 @@ class LiveRunningNotificationManager @Inject constructor(
             notificationStudioRepository.setLastRunningTattvaKey(content.tattvaTransitionKey)
         }
 
+        val nearAgnihotraWindow = prefs.agnihotraAlertsEnabled && (
+            kotlin.math.abs(nowMs - todaySnap.sunriseMs) <= 120_000L ||
+                kotlin.math.abs(nowMs - todaySnap.sunsetMs) <= 120_000L
+            )
+
         val shouldChime = allowChimeOnTattvaChange &&
+            audioSettings.masterEnabled &&
             !audioSettings.isManualDndActive(nowMs) &&
+            !nearAgnihotraWindow &&
+            !audioController.isCriticalPlaybackOrGuardActive(nowMs) &&
             previousKey.isNotBlank() &&
             content.tattvaTransitionKey.isNotBlank() &&
             content.tattvaTransitionKey != previousKey &&

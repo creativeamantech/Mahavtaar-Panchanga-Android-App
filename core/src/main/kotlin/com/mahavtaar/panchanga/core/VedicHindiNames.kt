@@ -52,6 +52,53 @@ object VedicHindiNames {
         4 to "गुरुवार", 5 to "शुक्रवार", 6 to "शनिवार"
     )
 
+    private val choghadiyaHindiByLower: Map<String, String> = mapOf(
+        "amrit" to "अमृत",
+        "amrita" to "अमृत",
+        "amṛta" to "अमृत",
+        "shubh" to "शुभ",
+        "shubha" to "शुभ",
+        "śubha" to "शुभ",
+        "labh" to "लाभ",
+        "labha" to "लाभ",
+        "lābha" to "लाभ",
+        "char" to "चर",
+        "chara" to "चर",
+        "cara" to "चर",
+        "udvega" to "उद्वेग",
+        "kaal" to "काल",
+        "kala" to "काल",
+        "kāla" to "काल",
+        "roga" to "रोग"
+    )
+
+    private val ekadashiHindiById: Map<String, String> = mapOf(
+        "ekadashi-1-11" to "कामदा एकादशी",
+        "ekadashi-1-26" to "वरूथिनी एकादशी",
+        "ekadashi-2-11" to "मोहिनी एकादशी",
+        "ekadashi-2-26" to "अपरा एकादशी",
+        "ekadashi-3-11" to "निर्जला एकादशी",
+        "ekadashi-3-26" to "योगिनी एकादशी",
+        "ekadashi-4-11" to "देवशयनी एकादशी",
+        "ekadashi-4-26" to "कामिका एकादशी",
+        "ekadashi-5-11" to "पवित्रा (पुत्रदा) एकादशी",
+        "ekadashi-5-26" to "अजा एकादशी",
+        "ekadashi-6-11" to "पार्श्व (परिवर्तिनी) एकादशी",
+        "ekadashi-6-26" to "इन्दिरा एकादशी",
+        "ekadashi-7-11" to "पापांकुशा एकादशी",
+        "ekadashi-7-26" to "रमा एकादशी",
+        "ekadashi-8-11" to "प्रबोधिनी (देवुत्थान) एकादशी",
+        "ekadashi-8-26" to "उत्पन्ना एकादशी",
+        "ekadashi-9-11" to "मोक्षदा एकादशी",
+        "ekadashi-9-26" to "सफला एकादशी",
+        "ekadashi-10-11" to "पौष पुत्रदा एकादशी",
+        "ekadashi-10-26" to "षट्तिला एकादशी",
+        "ekadashi-11-11" to "जया एकादशी",
+        "ekadashi-11-26" to "विजया एकादशी",
+        "ekadashi-12-11" to "आमलकी एकादशी",
+        "ekadashi-12-26" to "पापमोचनी एकादशी"
+    )
+
     fun tithiHi(number: Int, fallback: String): String = tithiHindi[number] ?: fallback
 
     fun nakshatraHi(number: Int, fallback: String): String = nakshatraHindi[number] ?: fallback
@@ -60,32 +107,54 @@ object VedicHindiNames {
 
     fun karanaHi(name: String): String = karanaByNameHindi[name.lowercase().trim()] ?: name
 
+    fun choghadiyaHi(name: String): String {
+        val cleaned = name.lowercase().trim()
+        return choghadiyaHindiByLower[cleaned] ?: when {
+            cleaned.contains("amrit") || cleaned.contains("amṛt") -> "अमृत"
+            cleaned.contains("shubh") || cleaned.contains("śubh") -> "शुभ"
+            cleaned.contains("labh") || cleaned.contains("lābh") -> "लाभ"
+            cleaned.contains("char") || cleaned.contains("car") -> "चर"
+            cleaned.contains("udveg") -> "उद्वेग"
+            cleaned.contains("kal") || cleaned.contains("kāl") -> "काल"
+            cleaned.contains("rog") -> "रोग"
+            else -> name
+        }
+    }
+
     fun vaaraHi(weekday: Int, fallback: String): String = vaaraHindiByWeekday[weekday] ?: fallback
 
     fun observanceHi(id: String, fallbackTitle: String): String {
-        val lowerId = id.lowercase()
+        val lowerId = id.lowercase().trim()
         return when {
-            lowerId.startsWith("ekadashi") -> "एकादशी व्रत"
-            lowerId == "purnima-12" -> "फाल्गुन पूर्णिमा"
-            lowerId == "purnima-4" -> "गुरु पूर्णिमा"
-            lowerId == "purnima-5" -> "श्रावण पूर्णिमा"
-            lowerId == "purnima-8" -> "कार्तिक पूर्णिमा"
-            lowerId.startsWith("purnima") -> "पूर्णिमा व्रत"
-            lowerId == "amavasya-7" -> "दीपावली अमावस्या"
+            lowerId.startsWith("ekadashi") -> {
+                when {
+                    fallbackTitle.contains("Padmin", true) -> "पद्मिनी (अधिक) एकादशी"
+                    fallbackTitle.contains("Param", true) -> "परमा (अधिक) एकादशी"
+                    else -> ekadashiHindiById[lowerId] ?: "एकादशी व्रत"
+                }
+            }
+            lowerId == "purnima-12" -> "होली / फाल्गुन पूर्णिमा"
+            lowerId == "purnima-4" -> "गुरु पूर्णिमा (व्यास पूर्णिमा)"
+            lowerId == "purnima-5" -> "रक्षा बन्धन / श्रावण पूर्णिमा"
+            lowerId == "purnima-8" -> "कार्तिक पूर्णिमा (देव दीपावली)"
+            lowerId.startsWith("purnima") -> "पूर्णिमा (सत्यनारायण व्रत)"
+            lowerId == "amavasya-7" -> "दीपावली / लक्ष्मी पूजा (अमावस्या)"
             lowerId == "amavasya-11" -> "मौनी अमावस्या"
             lowerId == "amavasya-6" -> "सर्वपितृ अमावस्या"
             lowerId.startsWith("amavasya") -> "अमावस्या"
             lowerId.startsWith("pradosha") -> "प्रदोष व्रत"
-            lowerId.startsWith("chaturthi") && fallbackTitle.contains("Saṅkaṣṭī", true) -> "संकष्टी चतुर्थी"
-            lowerId.startsWith("chaturthi") -> "चतुर्थी व्रत"
+            lowerId == "chaturthi-6-4" -> "श्री गणेश चतुर्थी"
+            lowerId.startsWith("chaturthi") && fallbackTitle.contains("Saṅkaṣṭī", true) -> "संकष्टी चतुर्थी व्रत"
+            lowerId.startsWith("chaturthi") -> "विनायक चतुर्थी व्रत"
             lowerId.startsWith("shivaratri") && fallbackTitle.contains("Mahā", true) -> "महाशिवरात्रि"
             lowerId.startsWith("shivaratri") -> "मासिक शिवरात्रि"
-            lowerId == "chaitra-navaratri" -> "चैत्र नवरात्रि"
+            lowerId == "chaitra-navaratri" -> "चैत्र नवरात्रि व नव संवत्सर"
             lowerId == "rama-navami" -> "श्री राम नवमी"
             lowerId == "krishna-janmashtami" -> "श्री कृष्ण जन्माष्टमी"
-            lowerId == "vijayadashami" -> "विजयादशमी"
-            lowerId == "vasant-panchami" -> "वसन्त पञ्चमी"
+            lowerId == "vijayadashami" -> "विजयादशमी (दशहरा)"
+            lowerId == "vasant-panchami" -> "वसन्त पञ्चमी (सरस्वती पूजा)"
             else -> fallbackTitle
         }
     }
 }
+

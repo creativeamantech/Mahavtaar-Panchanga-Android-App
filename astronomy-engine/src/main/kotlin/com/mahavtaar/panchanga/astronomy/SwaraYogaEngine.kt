@@ -190,8 +190,16 @@ object SwaraYogaEngine {
         return buildBoundaryEvents(segment, startNadi, endNadi, timeZoneId)
     }
 
+    fun getRasiNadi(rasiOneBased: Int): SwaraNadi {
+        val normalized = ((rasiOneBased - 1) % 12 + 12) % 12 + 1
+        return if (normalized % 2 == 1) SwaraNadi.PINGALA else SwaraNadi.IDA
+    }
+
+    fun getNakshatraStartNadi(nakshatraNumber: Int): SwaraNadi =
+        nakshatraStartNadiByNum[nakshatraNumber] ?: SwaraNadi.PINGALA
+
     fun computeNakshatraSwaraEvents(segment: AngaSegment, timeZoneId: String): AngaSwaraInfo {
-        val startNadi = nakshatraStartNadiByNum[segment.number] ?: SwaraNadi.PINGALA
+        val startNadi = getNakshatraStartNadi(segment.number)
         val endNadi = oppositeNadi(startNadi)
         return buildBoundaryEvents(segment, startNadi, endNadi, timeZoneId)
     }

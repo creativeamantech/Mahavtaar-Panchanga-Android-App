@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mahavtaar.panchanga.data.backup.GoogleDriveBackupManager
+import com.mahavtaar.panchanga.data.session.PanchangaSessionHolder
 import com.mahavtaar.panchanga.domain.model.AlertAudioSettings
 import com.mahavtaar.panchanga.domain.model.AppLanguage
 import com.mahavtaar.panchanga.domain.model.AppThemeMode
@@ -43,12 +44,14 @@ import javax.inject.Inject
 
 data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
+    val selectedDate: LocalDate = LocalDate.now(),
     val savedLocations: List<CityLocation> = emptyList(),
     val cloudUser: CloudUser? = null,
     val cloudSyncStatus: CloudSyncStatus = CloudSyncStatus(),
     val driveBackupStatus: GoogleDriveBackupStatus = GoogleDriveBackupStatus(),
     val notifyMoonrise: Boolean = false,
     val notifyMoonset: Boolean = false,
+    val activeAlertCount: Int = 0,
     val persistentRunningNotificationEnabled: Boolean = false,
     val audioSettings: AlertAudioSettings = AlertAudioSettings(),
     val nextSunriseMs: Long? = null,
@@ -68,10 +71,11 @@ class SettingsViewModel @Inject constructor(
     private val searchCitiesUseCase: SearchCitiesUseCase,
     private val deviceLocationProvider: DeviceLocationProvider,
     private val cloudAccountRepository: CloudAccountRepository,
-    private val alertEnginePort: AlertEnginePort
+    private val alertEnginePort: AlertEnginePort,
+    private val sessionHolder: PanchangaSessionHolder
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(SettingsUiState())
+    private val _uiState = MutableStateFlow(SettingsUiState(selectedDate = sessionHolder.selectedDate.value))
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
     private var searchJob: Job? = null
 
@@ -132,7 +136,8 @@ class SettingsViewModel @Inject constructor(
                     cur.copy(
                         notifyMoonrise = byType[VedicAlertEventType.MOONRISE]?.isEnabled == true,
                         notifyMoonset = byType[VedicAlertEventType.MOONSET]?.isEnabled == true ||
-                            byType[VedicAlertEventType.SWARA_MOONSET_NADI]?.isEnabled == true
+                            byType[VedicAlertEventType.SWARA_MOONSET_NADI]?.isEnabled == true,
+                        activeAlertCount = rules.count { it.isEnabled }
                     )
                 }
             }
@@ -148,10 +153,20 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            sessionHolder.selectedDate.collect { date ->
+                _uiState.update { it.copy(selectedDate = date) }
+            }
+        }
+        viewModelScope.launch {
             val popular = searchCitiesUseCase("")
             _uiState.update { it.copy(searchResults = popular) }
         }
     }
+
+    fun onPreviousDay() = sessionHolder.shiftDays(-1)
+    fun onNextDay() = sessionHolder.shiftDays(1)
+    fun onSelectToday() = sessionHolder.selectToday(_uiState.value.preferences.selectedLocation.timezone)
+    fun onSelectDate(date: LocalDate) = sessionHolder.selectDate(date)
 
     fun suggestedDriveFileName(): String =
         googleDriveBackupManager.suggestedDriveFileName(_uiState.value.cloudUser)
@@ -406,6 +421,18 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { preferencesRepository.setWidgetOpacity(opacity) }
     }
 
+    fun togglePinTool(toolId: String) {
+        viewModelScope.launch {
+            val current = _uiState.value.preferences.pinnedHomeModules
+            val updated = if (toolId in current) {
+                current.filterNot { it == toolId }
+            } else {
+                (current + toolId).distinct().take(8)
+            }
+            preferencesRepository.setPinnedHomeModules(updated)
+        }
+    }
+
     fun updateNotifications(
         notifySunrise: Boolean? = null,
         notifySunset: Boolean? = null,
@@ -516,6 +543,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             if (preset != null) {
                 notificationStudioRepository.applyPreset(preset)
+                syncQuickPrefsFromRules()
                 runCatching { alertEnginePort.rescheduleAllAlerts() }
                 runCatching { alertEnginePort.syncRunningNowNotification() }
             }
@@ -526,8 +554,34 @@ class SettingsViewModel @Inject constructor(
     fun applyNotificationPreset(preset: NotificationPreset) {
         viewModelScope.launch {
             notificationStudioRepository.applyPreset(preset)
+            syncQuickPrefsFromRules()
             runCatching { alertEnginePort.rescheduleAllAlerts() }
             runCatching { alertEnginePort.syncRunningNowNotification() }
+        }
+    }
+
+    private suspend fun syncQuickPrefsFromRules() {
+        val rules = runCatching { notificationStudioRepository.getAllRules() }.getOrDefault(emptyList())
+        if (rules.isEmpty()) return
+        val byType = rules.associateBy { it.eventType }
+        preferencesRepository.updateNotificationSettings(
+            notifySunrise = byType[VedicAlertEventType.SUNRISE]?.isEnabled,
+            notifySunset = byType[VedicAlertEventType.SUNSET]?.isEnabled,
+            notifyTithiChange = byType[VedicAlertEventType.TITHI_CHANGE]?.isEnabled,
+            notifyNakshatraChange = byType[VedicAlertEventType.NAKSHATRA_CHANGE]?.isEnabled,
+            notifyVratReminders = if (byType.containsKey(VedicAlertEventType.VRAT_OBSERVANCE) ||
+                byType.containsKey(VedicAlertEventType.MAJOR_FESTIVAL)
+            ) {
+                (byType[VedicAlertEventType.VRAT_OBSERVANCE]?.isEnabled == true) ||
+                    (byType[VedicAlertEventType.MAJOR_FESTIVAL]?.isEnabled == true)
+            } else null
+        )
+        if (byType.containsKey(VedicAlertEventType.AGNIHOTRA_SUNRISE) ||
+            byType.containsKey(VedicAlertEventType.AGNIHOTRA_SUNSET)
+        ) {
+            val agniEnabled = (byType[VedicAlertEventType.AGNIHOTRA_SUNRISE]?.isEnabled == true) ||
+                (byType[VedicAlertEventType.AGNIHOTRA_SUNSET]?.isEnabled == true)
+            preferencesRepository.setAgnihotraAlertsEnabled(agniEnabled)
         }
     }
 
